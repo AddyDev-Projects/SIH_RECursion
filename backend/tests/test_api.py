@@ -302,8 +302,21 @@ class TestAnalytics:
         assert any(r["state"] == "Tamil Nadu" for r in rows)
 
     def test_map_points_carry_coordinates(self, client, seeded):
-        rows = client.get("/api/analytics/map").json()
-        assert rows and all(r["lat"] is not None and r["lon"] is not None for r in rows)
+        body = client.get("/api/analytics/map").json()
+        points = body["points"]
+        assert points and all(p["lat"] is not None and p["lon"] is not None for p in points)
+
+    def test_map_links_reference_points_that_exist(self, client, seeded):
+        """A line on the map must join two records that are actually on it."""
+        body = client.get("/api/analytics/map").json()
+        numbers = {p["case_number"] for p in body["points"]}
+        for link in body["links"]:
+            assert link["from"] in numbers and link["to"] in numbers
+
+    def test_age_distribution_accounts_for_every_record(self, client, seeded):
+        body = client.get("/api/analytics/age-distribution").json()
+        total = sum(b["n"] for b in body["bands"]) + body["unknown"]
+        assert total == client.get("/api/health").json()["counts"]["cases"]
 
     def test_confidence_distribution_buckets(self, client, seeded):
         rows = client.get("/api/analytics/confidence-distribution").json()

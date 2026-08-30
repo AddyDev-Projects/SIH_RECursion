@@ -92,8 +92,8 @@ function Semantic() {
       </div>
 
       <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-        {[['Description A', 'CASE-2026-0147', '3 cm horizontal scar above the left eyebrow'],
-          ['Description B', 'CASE-2026-0304', 'Small linear scar just over the left eyebrow']].map(([t, id, txt], i) => (
+        {[['Description A', 'SAMPLE-2026-0147', '3 cm horizontal scar above the left eyebrow'],
+          ['Description B', 'SAMPLE-2026-0304', 'Small linear scar just over the left eyebrow']].map(([t, id, txt], i) => (
           <div key={t} className="panel flat" style={{ padding: 13, animation: inView ? `fadeUp .5s ${i * 130}ms var(--ease-out) both` : 'none', opacity: inView ? 1 : 0 }}>
             <div className="row between">
               <span className="label">{t}</span>
@@ -291,7 +291,7 @@ function TimeAware() {
 
         <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(280px,1fr))', gap: 16 }}>
           <div className="panel flat" style={{ padding: 15 }}>
-            <div className="eyebrow">AGE PROJECTION · CASE-2026-0231</div>
+            <div className="eyebrow">AGE PROJECTION · SAMPLE-2026-0231</div>
             <div className="row between wrap gap-14 mt-16" style={{ alignItems: 'center' }}>
               <div className="stack gap-3">
                 <span className="num" style={{ fontSize: 26, fontWeight: 600 }}>{reportAge}</span>

@@ -3,7 +3,7 @@ import {
   AreaChart, Area, PieChart, Pie, Cell, LineChart, Line,
 } from 'recharts';
 import { BY_STATE, CONFIDENCE_DIST, RESOLVED_OVER_TIME, AGE_DIST, METRICS } from '../data/sample';
-import { analyticsByState, analyticsConfidence, analyticsSummary } from '../api/client';
+import { analyticsByState, analyticsConfidence, analyticsSummary, analyticsAges } from '../api/client';
 import { useApiData } from '../api/useApiData';
 import { SourceBanner } from '../components/DataState';
 import { Reveal, Counter } from '../components/ui';
@@ -34,10 +34,13 @@ export default function Analytics() {
   const summary = useApiData((signal) => analyticsSummary(signal), null, []);
   const byState = useApiData((signal) => analyticsByState(signal), BY_STATE, []);
   const confidence = useApiData((signal) => analyticsConfidence(signal), CONFIDENCE_DIST, []);
+  const ages = useApiData((signal) => analyticsAges(signal), null, []);
 
   const live = summary.live && byState.live;
   const stateRows = byState.live ? byState.data : BY_STATE;
   const confRows = confidence.live ? confidence.data : CONFIDENCE_DIST;
+  const ageRows = ages.live ? ages.data.bands : AGE_DIST;
+  const ageUnknown = ages.live ? ages.data.unknown : null;
 
   const pie = live ? pieFrom(summary.data) : SAMPLE_PIE;
 
@@ -90,7 +93,13 @@ export default function Analytics() {
           </ResponsiveContainer>
         </Panel>
 
-        <Panel title="Cases opened vs resolved" sub="Illustrative twelve-month series — resolution history is not yet tracked server-side.">
+        {live ? (
+          <Panel title="Cases opened vs resolved"
+                 sub="Requires a dated resolution history, which the service does not record yet.">
+            <NoSeries note="Nothing is drawn here because no month-by-month history exists to draw. A shape invented to fill the space would be the least trustworthy thing on the page." />
+          </Panel>
+        ) : (
+        <Panel title="Cases opened vs resolved" sub="Illustrative twelve-month series — the service is not reachable.">
           <ResponsiveContainer width="100%" height={280}>
             <AreaChart data={RESOLVED_OVER_TIME} margin={{ top: 6, right: 6, left: -18, bottom: 0 }}>
               <defs>
@@ -113,6 +122,7 @@ export default function Analytics() {
             </AreaChart>
           </ResponsiveContainer>
         </Panel>
+        )}
 
         <Panel title="Match confidence distribution" sub="Most candidates fall in the moderate band — exactly where officer judgement matters most.">
           <ResponsiveContainer width="100%" height={260}>
@@ -142,9 +152,12 @@ export default function Analytics() {
           </ResponsiveContainer>
         </Panel>
 
-        <Panel title="Age distribution of open cases" sub="Illustrative distribution — not yet aggregated server-side.">
+        <Panel title="Age distribution of open cases"
+               sub={ages.live
+                 ? `Counted on the midpoint of each recorded interval.${ageUnknown ? ` ${ageUnknown} record(s) have no age recorded and are excluded.` : ''}`
+                 : 'Illustrative distribution — the service is not reachable.'}>
           <ResponsiveContainer width="100%" height={250}>
-            <BarChart data={AGE_DIST} layout="vertical" margin={{ top: 6, right: 16, left: 6, bottom: 0 }}>
+            <BarChart data={ageRows} layout="vertical" margin={{ top: 6, right: 16, left: 6, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="rgba(126,165,224,.08)" horizontal={false} />
               <XAxis type="number" {...AXIS} />
               <YAxis type="category" dataKey="band" {...AXIS} width={54} />
@@ -154,7 +167,13 @@ export default function Analytics() {
           </ResponsiveContainer>
         </Panel>
 
-        <Panel title="Average time to identification" sub="Illustrative series — requires resolved cases to compute.">
+        {live ? (
+          <Panel title="Average time to identification"
+                 sub="Requires resolved cases with verification timestamps.">
+            <NoSeries note="No case in the index has been resolved and dated, so there is no interval to average." />
+          </Panel>
+        ) : (
+        <Panel title="Average time to identification" sub="Illustrative series — the service is not reachable.">
           <ResponsiveContainer width="100%" height={250}>
             <LineChart data={METRICS[5].spark.map((v, i) => ({ m: RESOLVED_OVER_TIME[i].m, d: v }))}
                        margin={{ top: 6, right: 6, left: -18, bottom: 0 }}>
@@ -167,7 +186,27 @@ export default function Analytics() {
             </LineChart>
           </ResponsiveContainer>
         </Panel>
+        )}
       </div>
+    </div>
+  );
+}
+
+/** An empty chart slot that says why it is empty.
+ *
+ *  Drawing a plausible curve where no data exists is the single fastest way to
+ *  lose an audience's trust in every other number on the page.
+ */
+function NoSeries({ note }) {
+  return (
+    <div style={{
+      height: 250, display: 'flex', alignItems: 'center', justifyContent: 'center',
+      padding: 24, textAlign: 'center', borderRadius: 10,
+      border: '1px dashed rgba(126,165,224,.22)',
+    }}>
+      <span style={{ fontSize: 12.5, color: 'var(--dim)', lineHeight: 1.65, maxWidth: '46ch' }}>
+        {note}
+      </span>
     </div>
   );
 }

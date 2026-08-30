@@ -1,3 +1,13 @@
+/**
+ * Offline demonstration fixtures — used ONLY when the API is unreachable.
+ *
+ * Every case number here is prefixed SAMPLE- and every person is named outside
+ * the seeder's name pools, deliberately. The two sets used to overlap: the
+ * seeder drew "Meera Iyengar" from the same list these fixtures used, so a
+ * genuine database record and a hard-coded placeholder were indistinguishable
+ * on screen, and a working search looked like a broken one. Anything you see
+ * bearing a CASE- number or a seeded name is a record from the database.
+ */
 /* ============================================================
    Fictional demonstration data.
    No real persons, identities or case records are represented here.
@@ -21,9 +31,9 @@ export const METRICS = [
 
 export const CASES = [
   {
-    id: 'CASE-2026-0147',
+    id: 'SAMPLE-2026-0147',
     type: 'missing',
-    name: 'Meera Iyengar',
+    name: 'Shalini Bhattacharya',
     nameKnown: true,
     ageMode: 'range', ageMin: 23, ageMax: 27,
     sex: 'Female',
@@ -54,7 +64,7 @@ export const CASES = [
     officer: 'Insp. A. Raghunathan',
   },
   {
-    id: 'CASE-2026-0192',
+    id: 'SAMPLE-2026-0192',
     type: 'unidentified',
     name: null,
     nameKnown: false,
@@ -85,9 +95,9 @@ export const CASES = [
     officer: 'SI. K. Deshmukh',
   },
   {
-    id: 'CASE-2026-0231',
+    id: 'SAMPLE-2026-0231',
     type: 'missing',
-    name: 'Arjun Nair',
+    name: 'Yashwant Sengupta',
     nameKnown: true,
     ageMode: 'exact', ageExact: 8, ageAtReport: 8, reportYear: 2019,
     sex: 'Male',
@@ -117,9 +127,9 @@ export const CASES = [
     officer: 'Insp. S. Pillai',
   },
   {
-    id: 'CASE-2026-0288',
+    id: 'SAMPLE-2026-0288',
     type: 'missing',
-    name: 'Fatima Sheikh',
+    name: 'Vaishnavi Ganguly',
     nameKnown: true,
     ageMode: 'exact', ageExact: 67,
     sex: 'Female',
@@ -148,7 +158,7 @@ export const CASES = [
     officer: 'Insp. R. Verma',
   },
   {
-    id: 'CASE-2026-0304',
+    id: 'SAMPLE-2026-0304',
     type: 'unidentified',
     name: null,
     nameKnown: false,
@@ -181,9 +191,9 @@ export const CASES = [
     officer: 'SI. P. Balaji',
   },
   {
-    id: 'CASE-2026-0316',
+    id: 'SAMPLE-2026-0316',
     type: 'missing',
-    name: 'Devendra Kumar',
+    name: 'Prakash Chatterjee',
     nameKnown: true,
     ageMode: 'range', ageMin: 41, ageMax: 45,
     sex: 'Male',
@@ -213,11 +223,11 @@ export const CASES = [
   },
 ];
 
-/* ---------- candidate ranking for CASE-2026-0147 ---------- */
+/* ---------- candidate ranking for SAMPLE-2026-0147 ---------- */
 export const CANDIDATES = [
   {
     rank: 1,
-    id: 'CASE-2026-0304',
+    id: 'SAMPLE-2026-0304',
     label: 'Unidentified Person',
     name: null,
     ageText: '19–24',
@@ -237,7 +247,7 @@ export const CANDIDATES = [
   },
   {
     rank: 2,
-    id: 'CASE-2026-0271',
+    id: 'SAMPLE-2026-0271',
     label: 'Unidentified Person',
     name: null,
     ageText: '22–29',
@@ -254,7 +264,7 @@ export const CANDIDATES = [
   },
   {
     rank: 3,
-    id: 'CASE-2026-0259',
+    id: 'SAMPLE-2026-0259',
     label: 'Unidentified Person',
     name: null,
     ageText: '25–31',
@@ -268,7 +278,7 @@ export const CANDIDATES = [
   },
   {
     rank: 4,
-    id: 'CASE-2026-0198',
+    id: 'SAMPLE-2026-0198',
     label: 'Unidentified Person',
     name: null,
     ageText: '20–26',
@@ -282,7 +292,7 @@ export const CANDIDATES = [
   },
   {
     rank: 5,
-    id: 'CASE-2026-0221',
+    id: 'SAMPLE-2026-0221',
     label: 'Unidentified Person',
     name: null,
     ageText: '24–30',
@@ -296,7 +306,7 @@ export const CANDIDATES = [
   },
   {
     rank: 6,
-    id: 'CASE-2026-0243',
+    id: 'SAMPLE-2026-0243',
     label: 'Unidentified Person',
     name: null,
     ageText: '18–23',
@@ -332,12 +342,12 @@ export const FUNNEL = [
 
 /* ---------- timeline for case detail ---------- */
 export const TIMELINE = [
-  { t: '15 Mar 2026 · 09:14', title: 'Case created',                 body: 'Filed at Indiranagar Police Station by immediate family. Case number CASE-2026-0147 assigned.', tone: 'cyan' },
+  { t: '15 Mar 2026 · 09:14', title: 'Case created',                 body: 'Filed at Indiranagar Police Station by immediate family. Case number SAMPLE-2026-0147 assigned.', tone: 'cyan' },
   { t: '15 Mar 2026 · 11:02', title: 'Biometric evidence attached',  body: 'Three photographs uploaded. Quality score 0.92. Facial embedding generated.', tone: 'cyan' },
   { t: '16 Mar 2026 · 08:30', title: 'Information updated',          body: 'Distinguishing characteristics added: left-eyebrow scar, right-forearm birthmark.', tone: 'gray' },
   { t: '16 Mar 2026 · 08:47', title: 'AI matching initiated',        body: 'Cross-state search executed against 12,482 records.', tone: 'violet' },
   { t: '16 Mar 2026 · 08:49', title: '6 candidates identified',      body: 'Search space reduced 12,482 → 6. Top candidate at 92% combined confidence.', tone: 'violet' },
-  { t: '18 Aug 2026 · 14:20', title: 'New candidate entered index',  body: 'CASE-2026-0304 (Chennai) added to unidentified persons index; automatic re-ranking triggered.', tone: 'amber' },
+  { t: '18 Aug 2026 · 14:20', title: 'New candidate entered index',  body: 'SAMPLE-2026-0304 (Chennai) added to unidentified persons index; automatic re-ranking triggered.', tone: 'amber' },
   { t: '18 Aug 2026 · 14:21', title: 'Adaptive investigation prompt', body: 'Two candidates within 3 confidence points. Targeted verification question generated for the reviewing officer.', tone: 'amber' },
   { t: '27 Aug 2026 · 10:05', title: 'Officer reviewed candidates',  body: 'Officer confirmed presence of left-eyebrow scar on candidate #01. Evidence updated; ranking re-computed.', tone: 'green' },
   { t: 'Pending',             title: 'Physical verification',        body: 'Awaiting in-person identification. AI output remains a prioritisation aid, not a confirmed identification.', tone: 'gray', pending: true },
@@ -377,34 +387,34 @@ export const AGE_DIST = [
 /* ---------- map points (approx. normalised to the India outline path) ---------- */
 /* Real city coordinates — projected onto the map at render time by project(). */
 export const MAP_POINTS = [
-  { id: 'CASE-2026-0147', lon: 77.5946, lat: 12.9716, kind: 'missing',      city: 'Bengaluru',  state: 'Karnataka',        conf: 92 },
-  { id: 'CASE-2026-0304', lon: 80.2707, lat: 13.0827, kind: 'unidentified', city: 'Chennai',    state: 'Tamil Nadu',       conf: 88 },
-  { id: 'CASE-2026-0192', lon: 73.8567, lat: 18.5204, kind: 'unidentified', city: 'Pune',       state: 'Maharashtra',      conf: 64 },
-  { id: 'CASE-2026-0231', lon: 76.2673, lat: 9.9312,  kind: 'missing',      city: 'Kochi',      state: 'Kerala',           conf: 78 },
-  { id: 'CASE-2026-0288', lon: 78.4867, lat: 17.3850, kind: 'missing',      city: 'Hyderabad',  state: 'Telangana',        conf: 55 },
-  { id: 'CASE-2026-0316', lon: 75.7873, lat: 26.9124, kind: 'missing',      city: 'Jaipur',     state: 'Rajasthan',        conf: 41 },
-  { id: 'CASE-2026-0271', lon: 80.6480, lat: 16.5062, kind: 'unidentified', city: 'Vijayawada', state: 'Andhra Pradesh',   conf: 74 },
-  { id: 'CASE-2026-0259', lon: 79.0882, lat: 21.1458, kind: 'unidentified', city: 'Nagpur',     state: 'Maharashtra',      conf: 69 },
-  { id: 'CASE-2026-0198', lon: 76.6394, lat: 12.2958, kind: 'unidentified', city: 'Mysuru',     state: 'Karnataka',        conf: 61 },
-  { id: 'CASE-2026-0221', lon: 76.9558, lat: 11.0168, kind: 'unidentified', city: 'Coimbatore', state: 'Tamil Nadu',       conf: 54 },
-  { id: 'CASE-2026-0402', lon: 72.5714, lat: 23.0225, kind: 'missing',      city: 'Ahmedabad',  state: 'Gujarat',          conf: 37 },
-  { id: 'CASE-2026-0455', lon: 85.1376, lat: 25.5941, kind: 'unidentified', city: 'Patna',      state: 'Bihar',            conf: 44 },
-  { id: 'CASE-2026-0466', lon: 88.3639, lat: 22.5726, kind: 'missing',      city: 'Kolkata',    state: 'West Bengal',      conf: 58 },
-  { id: 'CASE-2026-0489', lon: 77.2090, lat: 28.6139, kind: 'missing',      city: 'New Delhi',  state: 'Delhi',            conf: 66 },
-  { id: 'CASE-2026-0512', lon: 91.7362, lat: 26.1445, kind: 'unidentified', city: 'Guwahati',   state: 'Assam',            conf: 49 },
-  { id: 'CASE-2026-0537', lon: 74.8723, lat: 31.6340, kind: 'missing',      city: 'Amritsar',   state: 'Punjab',           conf: 52 },
+  { id: 'SAMPLE-2026-0147', lon: 77.5946, lat: 12.9716, kind: 'missing',      city: 'Bengaluru',  state: 'Karnataka',        conf: 92 },
+  { id: 'SAMPLE-2026-0304', lon: 80.2707, lat: 13.0827, kind: 'unidentified', city: 'Chennai',    state: 'Tamil Nadu',       conf: 88 },
+  { id: 'SAMPLE-2026-0192', lon: 73.8567, lat: 18.5204, kind: 'unidentified', city: 'Pune',       state: 'Maharashtra',      conf: 64 },
+  { id: 'SAMPLE-2026-0231', lon: 76.2673, lat: 9.9312,  kind: 'missing',      city: 'Kochi',      state: 'Kerala',           conf: 78 },
+  { id: 'SAMPLE-2026-0288', lon: 78.4867, lat: 17.3850, kind: 'missing',      city: 'Hyderabad',  state: 'Telangana',        conf: 55 },
+  { id: 'SAMPLE-2026-0316', lon: 75.7873, lat: 26.9124, kind: 'missing',      city: 'Jaipur',     state: 'Rajasthan',        conf: 41 },
+  { id: 'SAMPLE-2026-0271', lon: 80.6480, lat: 16.5062, kind: 'unidentified', city: 'Vijayawada', state: 'Andhra Pradesh',   conf: 74 },
+  { id: 'SAMPLE-2026-0259', lon: 79.0882, lat: 21.1458, kind: 'unidentified', city: 'Nagpur',     state: 'Maharashtra',      conf: 69 },
+  { id: 'SAMPLE-2026-0198', lon: 76.6394, lat: 12.2958, kind: 'unidentified', city: 'Mysuru',     state: 'Karnataka',        conf: 61 },
+  { id: 'SAMPLE-2026-0221', lon: 76.9558, lat: 11.0168, kind: 'unidentified', city: 'Coimbatore', state: 'Tamil Nadu',       conf: 54 },
+  { id: 'SAMPLE-2026-0402', lon: 72.5714, lat: 23.0225, kind: 'missing',      city: 'Ahmedabad',  state: 'Gujarat',          conf: 37 },
+  { id: 'SAMPLE-2026-0455', lon: 85.1376, lat: 25.5941, kind: 'unidentified', city: 'Patna',      state: 'Bihar',            conf: 44 },
+  { id: 'SAMPLE-2026-0466', lon: 88.3639, lat: 22.5726, kind: 'missing',      city: 'Kolkata',    state: 'West Bengal',      conf: 58 },
+  { id: 'SAMPLE-2026-0489', lon: 77.2090, lat: 28.6139, kind: 'missing',      city: 'New Delhi',  state: 'Delhi',            conf: 66 },
+  { id: 'SAMPLE-2026-0512', lon: 91.7362, lat: 26.1445, kind: 'unidentified', city: 'Guwahati',   state: 'Assam',            conf: 49 },
+  { id: 'SAMPLE-2026-0537', lon: 74.8723, lat: 31.6340, kind: 'missing',      city: 'Amritsar',   state: 'Punjab',           conf: 52 },
 ];
 
 export const MAP_LINKS = [
-  ['CASE-2026-0147', 'CASE-2026-0304'],
-  ['CASE-2026-0147', 'CASE-2026-0198'],
-  ['CASE-2026-0192', 'CASE-2026-0259'],
-  ['CASE-2026-0288', 'CASE-2026-0271'],
+  ['SAMPLE-2026-0147', 'SAMPLE-2026-0304'],
+  ['SAMPLE-2026-0147', 'SAMPLE-2026-0198'],
+  ['SAMPLE-2026-0192', 'SAMPLE-2026-0259'],
+  ['SAMPLE-2026-0288', 'SAMPLE-2026-0271'],
 ];
 
 export const NOTIFICATIONS = [
-  { id: 1, tone: 'amber', title: 'Re-ranking triggered', body: 'CASE-2026-0147 · new candidate entered the unidentified index', t: '11 min ago' },
+  { id: 1, tone: 'amber', title: 'Re-ranking triggered', body: 'SAMPLE-2026-0147 · new candidate entered the unidentified index', t: '11 min ago' },
   { id: 2, tone: 'cyan',  title: 'Adaptive question ready', body: 'Two candidates within 3 points — officer input requested', t: '11 min ago' },
-  { id: 3, tone: 'green', title: 'Verification recorded', body: 'CASE-2026-0088 closed after in-person identification', t: '2 h ago' },
+  { id: 3, tone: 'green', title: 'Verification recorded', body: 'SAMPLE-2026-0088 closed after in-person identification', t: '2 h ago' },
   { id: 4, tone: 'gray',  title: 'Index sync complete', body: '4 state bureaus synchronised · 318 new records', t: '6 h ago' },
 ];

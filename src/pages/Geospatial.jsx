@@ -10,20 +10,39 @@ import { Badge, Reveal, confColor } from '../components/ui';
 
 const SAMPLE_POINTS = RAW_POINTS.map((p) => ({ ...p, ...project(p.lon, p.lat) }));
 
-/** API map rows -> the shape the markers expect, projected for drawing. */
-function adaptPoints(rows) {
-  return rows
-    .filter((r) => r.lat != null && r.lon != null)
-    .map((r) => ({
-      id: r.case_number,
-      city: r.city || (r.state ?? '—'),
-      state: r.state ?? 'Unknown',
-      kind: r.kind,
-      lon: r.lon,
-      lat: r.lat,
-      conf: 0,
-      ...project(r.lon, r.lat),
-    }));
+/** API map payload -> markers and connection lines, projected for drawing.
+ *
+ *  The lines are the candidate pairs real matching runs produced. Each point
+ *  carries the confidence of the strongest link touching it, so the confidence
+ *  filter acts on computed evidence rather than on a placeholder zero — which
+ *  previously hid every marker the moment the slider moved off the left.
+ */
+function adaptMap(body) {
+  const rows = body?.points ?? [];
+  const links = body?.links ?? [];
+
+  const best = new Map();
+  for (const l of links) {
+    for (const end of [l.from, l.to]) {
+      best.set(end, Math.max(best.get(end) ?? 0, Math.round((l.confidence ?? 0) * 100)));
+    }
+  }
+
+  return {
+    points: rows
+      .filter((r) => r.lat != null && r.lon != null)
+      .map((r) => ({
+        id: r.case_number,
+        city: r.city || (r.state ?? '—'),
+        state: r.state ?? 'Unknown',
+        kind: r.kind,
+        lon: r.lon,
+        lat: r.lat,
+        conf: best.get(r.case_number) ?? 0,
+        ...project(r.lon, r.lat),
+      })),
+    links: links.map((l) => [l.from, l.to]),
+  };
 }
 const KINDS = [
   { id: 'all', label: 'All' },
@@ -36,11 +55,13 @@ export default function Geospatial({ go }) {
   const [minConf, setMinConf] = useState(0);
   const [state, setState] = useState('All states');
 
-  const { data: points, loading, error, live } = useApiData(
-    (signal) => analyticsMap(signal).then(adaptPoints),
-    SAMPLE_POINTS,
+  const { data, loading, error, live } = useApiData(
+    (signal) => analyticsMap(signal).then(adaptMap),
+    { points: SAMPLE_POINTS, links: MAP_LINKS },
     [],
   );
+  const points = data.points;
+  const links = data.links;
 
   const STATES = useMemo(
     () => ['All states', ...[...new Set(points.map((p) => p.state))].filter(Boolean).sort()],
@@ -109,7 +130,7 @@ export default function Geospatial({ go }) {
               <rect width="100" height="100" fill="url(#mg)" />
               <IndiaMap states fill="rgba(24,62,102,.3)" stroke="rgba(130,190,245,.5)" strokeWidth={0.32}
                         stateStroke="rgba(120,180,240,.2)" stateWidth={0.14} />
-              {(live ? [] : MAP_LINKS).filter(([a, b]) => visible.has(a) && visible.has(b)).map(([a, b], i) => {
+              {links.filter(([a, b]) => visible.has(a) && visible.has(b)).map(([a, b], i) => {
                 const A = byId[a], B = byId[b];
                 const mx = (A.x + B.x) / 2 - (B.y - A.y) * 0.22;
                 const my = (A.y + B.y) / 2 + (B.x - A.x) * 0.22;

@@ -100,16 +100,76 @@ def confidence_distribution(db: Session = Depends(get_db)):
     ]
 
 
+@router.get("/analytics/age-distribution")
+def age_distribution(db: Session = Depends(get_db)):
+    """Records per age band, counted on the midpoint of the recorded interval.
+
+    A record with an unknown age is counted in neither band and reported
+    separately, because folding it into "0–9" or dropping it silently both
+    misstate what the index actually holds.
+    """
+    bands = [(0, 10, "0–9"), (10, 18, "10–17"), (18, 26, "18–25"),
+             (26, 41, "26–40"), (41, 61, "41–60"), (61, 200, "60+")]
+    rows = db.execute(select(Case.age_lo, Case.age_hi)).all()
+
+    counts = {label: 0 for _, _, label in bands}
+    unknown = 0
+    for lo, hi in rows:
+        if lo is None and hi is None:
+            unknown += 1
+            continue
+        values = [v for v in (lo, hi) if v is not None]
+        midpoint = sum(values) / len(values)
+        for low, high, label in bands:
+            if low <= midpoint < high:
+                counts[label] += 1
+                break
+
+    return {
+        "bands": [{"band": label, "n": counts[label]} for _, _, label in bands],
+        "unknown": unknown,
+    }
+
+
 @router.get("/analytics/map")
 def map_points(db: Session = Depends(get_db)):
+    """Every geolocated record, plus the candidate links between them.
+
+    The links are the ranked pairs an actual matching run produced. Drawing
+    lines that were not computed would turn the map into decoration.
+    """
     rows = db.scalars(
         select(Case).where(Case.lat.is_not(None), Case.lon.is_not(None))
     ).all()
-    return [
-        {
-            "id": c.id, "case_number": c.case_number, "kind": c.case_type,
-            "lat": c.lat, "lon": c.lon, "city": (c.location_text or "").split(",")[0].strip(),
-            "state": c.state, "status": c.status, "priority": c.priority,
-        }
-        for c in rows
-    ]
+    by_id = {c.id: c.case_number for c in rows}
+
+    links = []
+    seen: set[tuple[str, str]] = set()
+    pairs = db.execute(
+        select(MatchRun.case_id, Candidate.candidate_case_id, Candidate.confidence)
+        .join(Candidate, Candidate.match_run_id == MatchRun.id)
+        .order_by(Candidate.confidence.desc())
+        .limit(200)
+    ).all()
+    for probe_id, candidate_id, confidence in pairs:
+        a, b = by_id.get(probe_id), by_id.get(candidate_id)
+        if not a or not b:
+            continue                     # one end has no coordinates to draw
+        key = tuple(sorted((a, b)))
+        if key in seen:
+            continue
+        seen.add(key)
+        links.append({"from": a, "to": b, "confidence": round(confidence, 4)})
+
+    return {
+        "points": [
+            {
+                "id": c.id, "case_number": c.case_number, "kind": c.case_type,
+                "lat": c.lat, "lon": c.lon,
+                "city": (c.location_text or "").split(",")[0].strip(),
+                "state": c.state, "status": c.status, "priority": c.priority,
+            }
+            for c in rows
+        ],
+        "links": links,
+    }

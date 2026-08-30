@@ -6,7 +6,7 @@ import {
 import { PIPELINE, FUNNEL, CANDIDATES, CASES } from '../data/sample';
 import { useBackend } from '../api/BackendContext';
 import { useApiData } from '../api/useApiData';
-import { runMatch, listCases, adaptCandidate } from '../api/client';
+import { runMatch, listCases, analyticsSummary, adaptCandidate } from '../api/client';
 import Portrait from '../components/Portrait';
 import Method from './Method';
 import {
@@ -46,7 +46,14 @@ export default function MatchIntelligence({ go, params }) {
   const subject = subjects.find((c) => c.case_number === subjectId) || null;
   // Missing persons are searched against unidentified records and the reverse.
   const searchingFor = subject?.case_type === 'unidentified' ? 'missing' : 'unidentified';
-  const opposite = subjects.filter((c) => c.case_type === searchingFor).length;
+
+  // Counted from the index, not from the page of records fetched for the
+  // picker. Counting the fetched page put "163 missing records" beside a funnel
+  // that opened with 247 — two numbers for one quantity, on the same screen.
+  const totals = useApiData((signal) => analyticsSummary(signal), null, []);
+  const opposite = totals.live
+    ? (searchingFor === 'missing' ? totals.data.active_missing : totals.data.unidentified)
+    : subjects.filter((c) => c.case_type === searchingFor).length;
 
   const [tab, setTab] = useState('ranking');
   const [stage, setStage] = useState(-1);
@@ -384,10 +391,23 @@ export default function MatchIntelligence({ go, params }) {
             <div className="row between wrap gap-12">
               <span className="section-title">Top Potential Matches</span>
               <div className="row gap-10 wrap">
+                {/* Provenance, stated rather than implied. Seeded records and
+                    the offline fixtures once shared a name pool, so a genuine
+                    result was indistinguishable from a placeholder. */}
+                <Badge tone={result ? 'green' : 'amber'} dot={!result}>
+                  {result ? 'COMPUTED FROM DATABASE' : 'SAMPLE DATA'}
+                </Badge>
                 <Badge tone="gray">{candidates.length} CANDIDATES</Badge>
                 <Badge tone="amber">NOT A CONFIRMED IDENTIFICATION</Badge>
               </div>
             </div>
+
+            {result && (
+              <span className="mono" style={{ fontSize: 10, letterSpacing: '.12em', color: 'var(--faint)' }}>
+                RUN {String(result.id).slice(0, 8)} · {result.corpus_size?.toLocaleString('en-IN')} RECORDS
+                SEARCHED · {formatDuration(result.duration_ms)} · SUBJECT {subjectId}
+              </span>
+            )}
 
             <HumanLoopNotice />
 
@@ -403,6 +423,7 @@ export default function MatchIntelligence({ go, params }) {
                 <div className="stack gap-12">
                   {candidates.map((c, i) => (
                     <CandidateRow key={c.id} c={c} go={go} delay={i * 80}
+                                  subject={subjectId} total={candidates.length}
                                   runId={result?.id} question={result?.adaptive_question} />
                   ))}
                 </div>
@@ -465,10 +486,11 @@ function weightRows(top) {
           ['Geospatial plausibility', 9, '#5b8dff']];
 }
 
-function CandidateRow({ c, go, delay, runId, question }) {
+function CandidateRow({ c, go, delay, subject, total, runId, question }) {
   const col = confColor(c.confidence);
   return (
-    <button className="cand" onClick={() => go('compare', { id: c.id, runId, question })}
+    <button className="cand"
+            onClick={() => go('compare', { id: c.id, subject, candidate: c, total, runId, question })}
             style={{ animation: `fadeUp .55s ${delay}ms var(--ease-out) both` }}>
       <div className="row gap-14" style={{ alignItems: 'center' }}>
         <div className="stack gap-8" style={{ alignItems: 'center' }}>

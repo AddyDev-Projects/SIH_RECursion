@@ -4,8 +4,9 @@ import {
   Pencil, ShieldCheck, Image as ImageIcon, NotebookPen, Sparkles,
 } from 'lucide-react';
 import { CASES, TIMELINE, CANDIDATES } from '../data/sample';
-import { getCase, adaptCase } from '../api/client';
+import { getCase, listRuns, getRun, listVerifications, adaptCase, adaptCandidate } from '../api/client';
 import { useApiData } from '../api/useApiData';
+import { useBackend } from '../api/BackendContext';
 import { SourceBanner, LoadingRows } from '../components/DataState';
 import Portrait from '../components/Portrait';
 import { UncertainValue } from '../components/UncertainField';
@@ -28,6 +29,26 @@ export default function CaseDetail({ go, params }) {
 
   const [tab, setTab] = useState('Overview');
   const seed = parseInt(String(c.id).replace(/\D/g, '').slice(-4) || '1', 10);
+
+  // Candidates come from this case's most recent stored run — not from the
+  // fixtures, which previously filled these tabs for every record regardless of
+  // whether the pipeline had ever been run against it.
+  const runs = useApiData((signal) => listRuns(requested, signal).catch(() => []), [], [requested]);
+  const latestRunId = runs.live ? runs.data?.[0]?.id : null;
+  const run = useApiData(
+    (signal) => (latestRunId ? getRun(latestRunId, signal) : Promise.resolve(null)),
+    null, [latestRunId],
+  );
+  const runCandidates = run.data ? (run.data.candidates ?? []).map(adaptCandidate) : null;
+
+  const verifications = useApiData(
+    (signal) => listVerifications(requested, signal).catch(() => []), [], [requested]);
+
+  // The timeline is assembled from events that actually happened to this
+  // record — when it was opened, when the pipeline ran against it, what an
+  // officer decided. It previously rendered a fixed narrative from the
+  // fixtures, identical for every case in the database.
+  const timeline = live ? buildTimeline(c, runs.data, verifications.data) : TIMELINE;
 
   if (loading) {
     return (
@@ -94,10 +115,13 @@ export default function CaseDetail({ go, params }) {
 
       <div key={tab} className="page-enter">
         {tab === 'Overview' && <Overview c={c} ageV={ageV} hV={hV} />}
-        {tab === 'Timeline' && <TimelineTab />}
+        {tab === 'Timeline' && <TimelineTab events={timeline} live={live} />}
         {tab === 'Evidence' && <EvidenceTab c={c} seed={seed} />}
-        {tab === 'Potential Matches' && <MatchesTab go={go} />}
-        {tab === 'AI Analysis' && <AnalysisTab c={c} />}
+        {tab === 'Potential Matches' && (
+          <MatchesTab go={go} caseId={requested} run={run.data}
+                      rows={runCandidates} loading={run.loading || runs.loading} />
+        )}
+        {tab === 'AI Analysis' && <AnalysisTab c={c} top={runCandidates?.[0] ?? null} />}
         {tab === 'Investigation Notes' && <NotesTab c={c} />}
       </div>
     </div>
@@ -159,13 +183,64 @@ function Overview({ c, ageV, hV }) {
 }
 
 /* ---------------------------------------------------------------- */
-function TimelineTab() {
+/** Real events for this record, newest last. */
+function buildTimeline(c, runs, verifications) {
+  const when = (v) => (v ? new Date(v) : null);
+  const label = (d) => (d ? d.toLocaleString('en-IN', {
+    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+  }) : '—');
+
+  const events = [];
+
+  if (c.lastSeen) {
+    events.push({
+      at: when(c.lastSeen), tone: 'amber', title: 'Last known sighting',
+      body: `Recorded as last seen at ${c.location || 'an unrecorded location'}.`,
+    });
+  }
+  if (c.opened) {
+    events.push({
+      at: when(c.opened), tone: 'cyan', title: 'Case opened',
+      body: `${c.id} entered into the index${c.officer && c.officer !== '—' ? ` by ${c.officer}` : ''}.`,
+    });
+  }
+  for (const r of runs ?? []) {
+    events.push({
+      at: when(r.created_at), tone: 'violet', title: 'Matching run executed',
+      body: `${r.corpus_size?.toLocaleString('en-IN') ?? '—'} records searched; `
+        + `${r.candidates} candidate(s) returned`
+        + (r.top_confidence != null ? `, highest ${Math.round(r.top_confidence * 100)}% confidence.` : '.'),
+    });
+  }
+  for (const v of verifications ?? []) {
+    const word = { verified: 'Identification verified', rejected: 'Candidate rejected',
+                   more_evidence: 'Further evidence requested' }[v.decision] ?? v.decision;
+    events.push({
+      at: when(v.created_at), tone: v.decision === 'verified' ? 'green' : 'gray', title: word,
+      body: `${v.officer || 'An officer'} recorded this decision on ${v.candidate_case_id}`
+        + (v.note ? `: “${v.note}”` : '.'),
+    });
+  }
+
+  return events
+    .sort((a, b) => (a.at?.getTime() ?? 0) - (b.at?.getTime() ?? 0))
+    .map((e) => ({ ...e, t: label(e.at) }));
+}
+
+function TimelineTab({ events, live }) {
+  if (live && !events.length) {
+    return (
+      <div className="panel panel-pad" style={{ padding: 36, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
+        Nothing has been recorded against this case yet beyond its creation.
+      </div>
+    );
+  }
   return (
     <div className="panel ticked panel-pad">
       <span className="section-title" style={{ marginBottom: 20, display: 'flex' }}>Investigation timeline</span>
       <div className="tl">
-        {TIMELINE.map((t, i) => (
-          <Reveal key={t.title} delay={i * 60}>
+        {events.map((t, i) => (
+          <Reveal key={`${t.title}-${t.t}-${i}`} delay={i * 60}>
             <div className="tl-item" data-pending={!!t.pending} style={{ '--tl-c': TL_COL[t.tone] }}>
               <div className="mono" style={{ fontSize: 10, letterSpacing: '.1em', color: 'var(--faint)' }}>{t.t}</div>
               <div style={{ fontSize: 13.5, fontWeight: 600, marginTop: 4 }}>{t.title}</div>
@@ -215,13 +290,52 @@ function EvidenceTab({ c, seed }) {
 }
 
 /* ---------------------------------------------------------------- */
-function MatchesTab({ go }) {
+/** Candidates for this case, read back from its most recent stored run.
+ *
+ *  This tab used to render the sample fixtures inside a live case page, so a
+ *  record with no matching run at all still showed four confident-looking
+ *  candidates belonging to nobody. It now reads the run that actually happened,
+ *  or says none has.
+ */
+function MatchesTab({ go, caseId, run, rows: live, loading }) {
+  const { online } = useBackend();
+  const rows = (live ?? (online ? [] : CANDIDATES.slice(0, 4))).slice(0, 6);
+
+  if (online && loading) return <LoadingRows rows={2} height={120} />;
+
+  if (!rows.length) {
+    return (
+      <div className="stack gap-16">
+        <HumanLoopNotice />
+        <div className="panel panel-pad stack gap-10" style={{ padding: 36, textAlign: 'center' }}>
+          <span style={{ fontSize: 13, color: 'var(--muted)' }}>
+            No matching run has been recorded for this case.
+          </span>
+          <span style={{ fontSize: 12, color: 'var(--dim)', lineHeight: 1.6 }}>
+            Candidates appear here once the pipeline has been run against the index.
+          </span>
+          <button className="btn btn-sm" style={{ alignSelf: 'center' }}
+                  onClick={() => go('match', { id: caseId })}>
+            Run matching now
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="stack gap-16">
       <HumanLoopNotice />
+      {run && (
+        <span className="mono" style={{ fontSize: 10, letterSpacing: '.12em', color: 'var(--faint)' }}>
+          FROM RUN OF {new Date(run.created_at).toLocaleString('en-IN')} ·
+          {' '}{run.corpus_size?.toLocaleString('en-IN')} RECORDS SEARCHED
+        </span>
+      )}
       <div className="stack gap-12">
-        {CANDIDATES.slice(0, 4).map((cd, i) => (
-          <button key={cd.id} className="cand" onClick={() => go('compare', { id: cd.id })}
+        {rows.map((cd, i) => (
+          <button key={cd.id} className="cand"
+                  onClick={() => go('compare', { id: cd.id, subject: caseId, candidate: cd, total: rows.length })}
                   style={{ animation: `fadeUp .5s ${i * 70}ms var(--ease-out) both` }}>
             <div className="row gap-14">
               <span className="rankchip" data-top={cd.rank === 1}>#{String(cd.rank).padStart(2, '0')}</span>
@@ -254,8 +368,18 @@ function MatchesTab({ go }) {
 }
 
 /* ---------------------------------------------------------------- */
-function AnalysisTab({ c }) {
-  const top = CANDIDATES[0];
+function AnalysisTab({ c, top: liveTop }) {
+  const { online } = useBackend();
+  const top = liveTop ?? (online ? null : CANDIDATES[0]);
+
+  if (!top) {
+    return (
+      <div className="panel panel-pad" style={{ padding: 36, textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
+        No matching run has been recorded for this case, so there is no evidence
+        breakdown to show yet.
+      </div>
+    );
+  }
   const col = confColor(top.confidence);
   return (
     <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 16 }}>

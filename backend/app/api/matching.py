@@ -130,6 +130,65 @@ def list_runs(case_id: str, db: Session = Depends(get_db)):
     ]
 
 
+def _rebuild(db: Session, run: MatchRun) -> list[dict]:
+    """Reconstruct a run's candidates from persisted rows.
+
+    Per-source `detail` is not persisted — it is large, and re-deriving it costs
+    one pipeline run — so stored candidates carry scores, evidence and concerns
+    but an empty detail. A screen needing the full comparison breakdown re-runs
+    the match instead of reading it back from here.
+    """
+    stored = db.scalars(
+        select(Candidate).where(Candidate.match_run_id == run.id).order_by(Candidate.rank)
+    ).all()
+
+    rebuilt = []
+    for row in stored:
+        cand_case = _load_case(db, row.candidate_case_id)
+        sources = {
+            name: {"score": row.scores.get(name), "weight": weight,
+                   "available": row.scores.get(name) is not None}
+            for name, weight in _weights_from(row).items()
+        }
+        rebuilt.append({
+            "rank": row.rank, "case": cand_case, "confidence": row.confidence,
+            "coverage": row.coverage, "scores": row.scores, "sources": sources,
+            "detail": {}, "evidence": row.evidence, "concerns": row.concerns,
+        })
+    return rebuilt
+
+
+@router.get("/matches/{run_id}", response_model=MatchRunOut)
+def get_run(run_id: str, db: Session = Depends(get_db)):
+    """Read back a completed run without recomputing it.
+
+    Used by screens that list a case's existing candidates. The pipeline is not
+    re-executed, so the numbers are exactly the ones that were recorded — which
+    is the point: a stored result an officer acted on must not silently change
+    because the corpus grew since.
+    """
+    run = db.get(MatchRun, run_id)
+    if not run:
+        raise HTTPException(404, "No such match run")
+
+    case = _load_case(db, run.case_id)
+    question = db.scalar(select(AdaptiveQuestion).where(AdaptiveQuestion.match_run_id == run.id))
+    result = {
+        "corpus_size": run.corpus_size, "stages": run.stages,
+        "duration_ms": run.duration_ms,
+        "backends": (run.weights or {}).get("backends", {}),
+    }
+    question_payload = None if question is None else {
+        "id": question.id,
+        "question": question.question,
+        "rationale": question.rationale,
+        "attribute": question.attribute,
+        "options": question.options,
+        "answered_case_id": question.answered_case_id,
+    }
+    return _serialise(run, case, result, question_payload, _rebuild(db, run))
+
+
 @router.post("/matches/{run_id}/answer", response_model=MatchRunOut)
 def answer_question(run_id: str, payload: AnswerRequest, db: Session = Depends(get_db)):
     """Fold an officer's answer to the adaptive question into the ranking.
@@ -155,21 +214,7 @@ def answer_question(run_id: str, payload: AnswerRequest, db: Session = Depends(g
     if payload.chosen_case_id not in {c.candidate_case_id for c in stored}:
         raise HTTPException(400, "Chosen case is not a candidate on this run")
 
-    # Rebuild the shape adaptive.apply_answer expects, from persisted state.
-    rebuilt = []
-    for row in stored:
-        cand_case = _load_case(db, row.candidate_case_id)
-        sources = {
-            name: {"score": row.scores.get(name), "weight": weight, "available": row.scores.get(name) is not None}
-            for name, weight in _weights_from(row).items()
-        }
-        rebuilt.append({
-            "rank": row.rank, "case": cand_case, "confidence": row.confidence,
-            "coverage": row.coverage, "scores": row.scores, "sources": sources,
-            "detail": {}, "evidence": row.evidence, "concerns": row.concerns,
-        })
-
-    updated = adaptive.apply_answer(rebuilt, payload.chosen_case_id)
+    updated = adaptive.apply_answer(_rebuild(db, run), payload.chosen_case_id)
 
     by_id = {c.candidate_case_id: c for c in stored}
     for item in updated:

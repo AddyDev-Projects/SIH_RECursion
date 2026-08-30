@@ -1,9 +1,12 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   ArrowLeft, Check, X, FileQuestion, Sparkles, ShieldAlert, CircleHelp,
-  TrendingUp, TrendingDown, Minus, Info,
+  TrendingUp, TrendingDown, Minus, Info, Loader2,
 } from 'lucide-react';
 import { CASES, CANDIDATES } from '../data/sample';
+import { useBackend } from '../api/BackendContext';
+import { useApiData } from '../api/useApiData';
+import { getCase, runMatch, adaptCase, adaptCandidate, hashSeed } from '../api/client';
 import Portrait from '../components/Portrait';
 import {
   ConfidenceRing, EvidenceBar, Badge, HumanLoopNotice, Reveal, confColor, confLabel, Tip,
@@ -18,10 +21,85 @@ const EVIDENCE_ROWS = [
 ];
 
 export default function Comparison({ go, params }) {
-  const candidate = CANDIDATES.find((c) => c.id === params?.id) || CANDIDATES[0];
-  const subject = CASES[0];
-  const candCase = CASES.find((c) => c.id === candidate.id);
+  const { online } = useBackend();
+
+  // This screen used to read entirely from the sample fixtures — every field on
+  // it, including the subject's name, came from src/data/sample.js regardless of
+  // what was in the database. It is the screen where an officer actually studies
+  // the evidence, so fabricated content here is the worst place for it.
+  const subjectId = params?.subject ?? null;
+  const candidateId = params?.id ?? null;
+  const passed = params?.candidate ?? null;   // handed over by the ranking screen
+
+  // Arriving without the candidate payload — a refresh, or a direct link — the
+  // match is recomputed rather than read from fixtures.
+  const [recovered, setRecovered] = useState(null);
+  const [recovering, setRecovering] = useState(false);
+
+  useEffect(() => {
+    if (passed || !online || !subjectId || !candidateId) return;
+    let cancelled = false;
+    setRecovering(true);
+    runMatch(subjectId)
+      .then((body) => {
+        if (cancelled) return;
+        const all = [...(body.candidates ?? []), ...(body.withheld ?? [])];
+        const hit = all.find((c) => c.case.case_number === candidateId);
+        setRecovered(hit ? { ...adaptCandidate(hit), total: body.candidates?.length ?? 0 } : null);
+      })
+      .catch(() => { if (!cancelled) setRecovered(null); })
+      .finally(() => { if (!cancelled) setRecovering(false); });
+    return () => { cancelled = true; };
+  }, [passed, online, subjectId, candidateId]);
+
+  const subjectRecord = useApiData(
+    (signal) => (subjectId ? getCase(subjectId, signal).then(adaptCase) : Promise.resolve(null)),
+    null, [subjectId],
+  );
+  const candidateRecord = useApiData(
+    (signal) => (candidateId ? getCase(candidateId, signal).then(adaptCase) : Promise.resolve(null)),
+    null, [candidateId],
+  );
+
+  const liveCandidate = passed ?? recovered;
+  const candidate = liveCandidate ?? (online ? null : (CANDIDATES.find((c) => c.id === candidateId) || CANDIDATES[0]));
+  const subject = subjectRecord.data ?? (online ? null : CASES[0]);
+  const candCase = candidateRecord.data ?? (online ? null : CASES.find((c) => c.id === candidate?.id));
+
   const [decision, setDecision] = useState(null);
+
+  if (online && (recovering || subjectRecord.loading || candidateRecord.loading)) {
+    return (
+      <div className="panel panel-pad" style={{ padding: 48, textAlign: 'center' }}>
+        <Loader2 size={22} className="spin" color="var(--cyan)" />
+        <div className="mono mt-12" style={{ fontSize: 11.5, letterSpacing: '.16em', color: 'var(--dim)' }}>
+          LOADING COMPARISON…
+        </div>
+      </div>
+    );
+  }
+
+  if (!candidate || !subject) {
+    return (
+      <div className="stack gap-16">
+        <button className="btn btn-sm btn-ghost" style={{ alignSelf: 'flex-start' }}
+                onClick={() => go('match', subjectId ? { id: subjectId } : {})}>
+          <ArrowLeft size={13} strokeWidth={2.2} /> Back to ranking
+        </button>
+        <div className="panel panel-pad stack gap-8" style={{ padding: 40, textAlign: 'center' }}>
+          <span style={{ fontSize: 13, color: 'var(--muted)' }}>
+            This comparison could not be loaded from the database.
+          </span>
+          <span style={{ fontSize: 12, color: 'var(--dim)', lineHeight: 1.6 }}>
+            Open a candidate from a completed matching run so the comparison is built
+            from computed evidence rather than from nothing.
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  const totalRanked = passed?.total ?? recovered?.total ?? (online ? null : CANDIDATES.length);
 
   return (
     <div className="stack gap-24">
@@ -43,7 +121,7 @@ export default function Comparison({ go, params }) {
             <Badge tone={candidate.confidence >= 85 ? 'green' : 'cyan'}>{confLabel(candidate.confidence)} CONFIDENCE</Badge>
             <Badge tone="amber">POTENTIAL MATCH</Badge>
             <span className="mono" style={{ fontSize: 9.5, color: 'var(--faint)', letterSpacing: '.1em' }}>
-              RANK #{String(candidate.rank).padStart(2, '0')} OF {CANDIDATES.length}
+              RANK #{String(candidate.rank).padStart(2, '0')}{totalRanked ? ` OF ${totalRanked}` : ''}
             </span>
           </div>
         </div>
@@ -53,7 +131,8 @@ export default function Comparison({ go, params }) {
 
       {/* split comparison */}
       <div className="compare-grid">
-        <SideCard title="Missing person" c={subject} seed={147} align="left" />
+        <SideCard title={subject.type === 'unidentified' ? 'Unidentified person' : 'Missing person'}
+                  c={subject} seed={hashSeed(subject.id)} align="left" />
 
         <div className="panel ticked panel-pad stack gap-11">
           <div className="row between">
@@ -195,16 +274,23 @@ export default function Comparison({ go, params }) {
 /* ---------------------------------------------------------------- */
 function SideCard({ title, c, candidate, seed, align }) {
   if (!c && !candidate) return null;
+  // Real records carry unknowns. "undefined yrs" beside a confidence score is
+  // how a demo stops being believed, so an unrecorded field says so.
+  const span = (mode, lo, hi, exact, unit) =>
+    mode === 'range' && lo != null && hi != null ? `${lo}–${hi} ${unit}`
+    : exact != null && exact !== '' ? `${exact} ${unit}`
+    : 'Not recorded';
+
   const rows = c ? [
-    ['Case status', c.status],
+    ['Case status', c.status || 'Not recorded'],
     ['Case number', c.id],
-    ['Age', c.ageMode === 'range' ? `${c.ageMin}–${c.ageMax} yrs` : `${c.ageExact} yrs`],
-    ['Sex', c.sex],
-    ['Height', c.heightMode === 'range' ? `${c.heightMin}–${c.heightMax} cm` : `${c.heightExact} cm`],
-    ['Build', c.build],
-    ['Blood type', c.bloodType],
-    ['Last known', c.location],
-    ['Date', c.lastSeen],
+    ['Age', span(c.ageMode, c.ageMin, c.ageMax, c.ageExact, 'yrs')],
+    ['Sex', c.sex || 'Not recorded'],
+    ['Height', span(c.heightMode, c.heightMin, c.heightMax, c.heightExact, 'cm')],
+    ['Build', c.build || 'Not recorded'],
+    ['Blood type', c.bloodType || 'Not recorded'],
+    ['Last known', c.location || 'Not recorded'],
+    ['Date', c.lastSeen || 'Not recorded'],
   ] : [
     ['Case status', 'UNIDENTIFIED'],
     ['Case number', candidate.id],

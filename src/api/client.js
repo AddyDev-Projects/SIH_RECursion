@@ -79,6 +79,12 @@ export const extractMark = (text, signal) =>
 export const runMatch = (caseId, signal) =>
   request(`/api/cases/${encodeURIComponent(caseId)}/match`, { method: 'POST', signal, timeout: 60000 });
 
+export const listRuns = (caseId, signal) =>
+  request(`/api/cases/${encodeURIComponent(caseId)}/matches`, { signal });
+
+export const getRun = (runId, signal) =>
+  request(`/api/matches/${encodeURIComponent(runId)}`, { signal });
+
 export const answerQuestion = (runId, chosenCaseId, officer) =>
   request(`/api/matches/${runId}/answer`, {
     method: 'POST',
@@ -95,6 +101,7 @@ export const listVerifications = (caseId, signal) =>
 export const analyticsSummary = (signal) => request('/api/analytics/summary', { signal });
 export const analyticsByState = (signal) => request('/api/analytics/by-state', { signal });
 export const analyticsConfidence = (signal) => request('/api/analytics/confidence-distribution', { signal });
+export const analyticsAges = (signal) => request('/api/analytics/age-distribution', { signal });
 export const analyticsMap = (signal) => request('/api/analytics/map', { signal });
 
 export const API_BASE = BASE;
