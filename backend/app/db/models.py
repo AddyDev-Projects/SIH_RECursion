@@ -216,3 +216,34 @@ class AuditLog(Base):
     entity_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+
+
+class Officer(Base):
+    """An investigating officer with a login.
+
+    A new table rather than a column on anything existing, so a database created
+    before authentication existed gains it on the next start without a migration
+    — ``init_db`` issues CREATE TABLE IF NOT EXISTS, which adds a missing table
+    but never a missing column.
+    """
+
+    __tablename__ = "officers"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    badge: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(160))
+    rank: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    station: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    state: Mapped[str | None] = mapped_column(String(80), nullable=True)
+
+    # scrypt$n$r$p$salt$hash — never a plaintext or reversible form.
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(32), default="inspector")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+
+    @property
+    def display_name(self) -> str:
+        return f"{self.rank} {self.name}".strip() if self.rank else self.name

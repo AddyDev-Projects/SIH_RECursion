@@ -15,7 +15,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import analytics, cases, matching
+from app.api import analytics, auth, cases, matching
 from app.config import settings
 from app.db.session import init_db
 
@@ -30,11 +30,30 @@ log = logging.getLogger("caseintel")
 async def lifespan(_app: FastAPI):
     init_db()
     from app.core import semantic
-    from app.services import face, gemini
+    from app.services import face, gemini, vision
 
     log.info("database   : %s", "sqlite" if settings.is_sqlite else "postgresql")
-    log.info("face model : %s%s", face.backend_name(),
-             "" if face.is_real_arcface() else "  (fallback — not face recognition)")
+
+    # A first officer account when the table is empty, so the app is reachable.
+    from app.api.auth import ensure_seed_officer
+    from app.db.session import SessionLocal
+    with SessionLocal() as db:
+        ensure_seed_officer(db)
+
+    # Load the face model here, once, rather than on the first request that
+    # needs it. Loading ArcFace takes seconds; paying that inside a request
+    # makes the first upload of every deployment look like a hang, and paying
+    # it repeatedly would be worse. The client is a module-level singleton, so
+    # every later caller gets this same loaded instance.
+    health = vision.get_client().warm()
+    log.info("face model : %s%s  [device=%s, local-only]",
+             health["backend"],
+             "" if health["real_arcface"] else "  (fallback — NOT face recognition)",
+             health["device"])
+    if not health["real_arcface"]:
+        log.warning("Face recognition is not active. Install it with: "
+                    "pip install -r requirements-models.txt")
+
     log.info("semantic   : %s", semantic.backend_name())
     log.info("language   : %s", gemini.backend_name())
     yield
@@ -65,6 +84,7 @@ app.include_router(cases.router)
 app.include_router(cases.extract_router)
 app.include_router(matching.router)
 app.include_router(analytics.router)
+app.include_router(auth.router)
 
 
 @app.exception_handler(ValueError)

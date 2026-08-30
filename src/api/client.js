@@ -21,6 +21,11 @@ export class ApiError extends Error {
   }
 }
 
+/* ------------------------------------------------------------- session --- */
+/** Bearer token for the signed-in officer, set by SessionContext. */
+let authToken = null;
+export const setAuthToken = (token) => { authToken = token || null; };
+
 async function request(path, { method = 'GET', body, signal, timeout = 20000, raw } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
@@ -30,7 +35,10 @@ async function request(path, { method = 'GET', body, signal, timeout = 20000, ra
     const res = await fetch(`${BASE}${path}`, {
       method,
       signal: controller.signal,
-      headers: raw ? undefined : { 'content-type': 'application/json' },
+      headers: {
+        ...(raw ? {} : { 'content-type': 'application/json' }),
+        ...(authToken ? { authorization: `Bearer ${authToken}` } : {}),
+      },
       body: raw ? body : body != null ? JSON.stringify(body) : undefined,
     });
 
@@ -43,6 +51,13 @@ async function request(path, { method = 'GET', body, signal, timeout = 20000, ra
     clearTimeout(timer);
   }
 }
+
+/* ------------------------------------------------------------------ auth --- */
+export const login = (badge, password) =>
+  request('/api/auth/login', { method: 'POST', body: { badge, password } });
+
+export const getSession = (signal) => request('/api/auth/status', { signal, timeout: 6000 });
+export const getMe = (signal) => request('/api/auth/me', { signal });
 
 /* ---------------------------------------------------------------- meta --- */
 export const getHealth = (signal) => request('/api/health', { signal, timeout: 4000 });

@@ -32,3 +32,6 @@ backend/media/
 backend/models/
 backend/.venv/
 .env
+
+# Downloaded model weights (~281 MB). Fetched on first use, not committed.
+backend/models/

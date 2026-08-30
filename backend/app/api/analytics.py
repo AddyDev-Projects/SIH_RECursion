@@ -167,7 +167,12 @@ def map_points(db: Session = Depends(get_db)):
                 "id": c.id, "case_number": c.case_number, "kind": c.case_type,
                 "lat": c.lat, "lon": c.lon,
                 "city": (c.location_text or "").split(",")[0].strip(),
-                "state": c.state, "status": c.status, "priority": c.priority,
+                "district": c.district, "state": c.state,
+                "status": c.status, "priority": c.priority,
+                "name": c.name,
+                # Carried so the Investigations filters can act on a date
+                # without a second request per record.
+                "last_seen_at": c.last_seen_at.isoformat() if c.last_seen_at else None,
             }
             for c in rows
         ],

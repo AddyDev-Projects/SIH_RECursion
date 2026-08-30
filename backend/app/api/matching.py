@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
+from app.api.auth import current_officer
 from app.core import adaptive, pipeline
 from app.db.models import AdaptiveQuestion, AuditLog, Candidate, Case, MatchRun, Verification
 from app.db.session import get_db
@@ -190,7 +191,9 @@ def get_run(run_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/matches/{run_id}/answer", response_model=MatchRunOut)
-def answer_question(run_id: str, payload: AnswerRequest, db: Session = Depends(get_db)):
+def answer_question(run_id: str, payload: AnswerRequest,
+                    db: Session = Depends(get_db),
+                    signed_in=Depends(current_officer)):
     """Fold an officer's answer to the adaptive question into the ranking.
 
     The candidates are re-fused with officer testimony as an additional
@@ -228,7 +231,8 @@ def answer_question(run_id: str, payload: AnswerRequest, db: Session = Depends(g
         question.answered_case_id = payload.chosen_case_id
         question.answered_at = datetime.now(timezone.utc)
 
-    db.add(AuditLog(actor=payload.officer, action="adaptive.answer", entity="match_run",
+    db.add(AuditLog(actor=(signed_in.badge if signed_in else payload.officer),
+                    action="adaptive.answer", entity="match_run",
                     entity_id=run.id, payload={"chosen": payload.chosen_case_id}))
     db.commit()
 
@@ -246,7 +250,9 @@ def _weights_from(row: Candidate) -> dict[str, float]:
 
 
 @router.post("/cases/{case_id}/verify", response_model=VerificationOut, status_code=201)
-def record_verification(case_id: str, payload: VerificationRequest, db: Session = Depends(get_db)):
+def record_verification(case_id: str, payload: VerificationRequest,
+                        db: Session = Depends(get_db),
+                        signed_in=Depends(current_officer)):
     """Record an officer decision on a candidate.
 
     Note what this endpoint does not do: it never sets an identity on the case.
@@ -258,9 +264,16 @@ def record_verification(case_id: str, payload: VerificationRequest, db: Session 
     if not candidate:
         raise HTTPException(404, "Candidate case not found")
 
+    # Attribution comes from the signed-in account when there is one. A name
+    # typed into a form is not attribution — anyone can type any name, and a
+    # decision record that cannot say who made it is not an audit trail.
+    actor = signed_in.badge if signed_in else payload.officer
+    attributed = (f"{signed_in.display_name} ({signed_in.badge})"
+                  if signed_in else payload.officer)
+
     record = Verification(
         case_id=case.id, candidate_case_id=candidate.id,
-        decision=payload.decision, officer=payload.officer, note=payload.note,
+        decision=payload.decision, officer=attributed, note=payload.note,
     )
     db.add(record)
 
@@ -269,9 +282,10 @@ def record_verification(case_id: str, payload: VerificationRequest, db: Session 
     elif payload.decision == "more_evidence":
         case.status = "UNDER REVIEW"
 
-    db.add(AuditLog(actor=payload.officer, action=f"verification.{payload.decision}",
+    db.add(AuditLog(actor=actor, action=f"verification.{payload.decision}",
                     entity="case", entity_id=case.id,
-                    payload={"candidate": candidate.case_number}))
+                    payload={"candidate": candidate.case_number,
+                             "authenticated": signed_in is not None}))
     db.commit()
     db.refresh(record)
     return VerificationOut.model_validate(record)

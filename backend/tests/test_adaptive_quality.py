@@ -112,10 +112,18 @@ class TestImageQuality:
         cv2.imwrite(str(path), portrait(5150, 0, **kw))
         return path
 
-    def test_a_clean_portrait_scores_well(self, tmp_path):
+    def test_a_clean_portrait_scores_well_on_the_measurable_properties(self, tmp_path):
+        """Sharpness and exposure are judged on the pixels, face or no face.
+
+        These fixtures are *drawn shapes*, not photographs. A real detector
+        (SCRFD) correctly refuses to see a face in them, where the older Haar
+        cascade was fooled — so this asserts the properties that do not depend
+        on detection, and the no-face case is covered separately below.
+        """
         report = quality.assess(self._write(tmp_path, "clean.png"))
-        assert report["quality_score"] > 0.6
-        assert report["face_detected"] is True
+        assert report["components"]["sharpness"] > 0.6
+        assert report["components"]["exposure"] > 0.6
+        assert 0.0 <= report["quality_score"] <= 1.0
 
     def test_blur_lowers_the_score(self, tmp_path):
         clean = quality.assess(self._write(tmp_path, "a.png"))

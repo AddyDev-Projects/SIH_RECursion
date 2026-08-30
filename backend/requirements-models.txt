@@ -1,14 +1,36 @@
-# Optional: real face recognition and local sentence embeddings.
+# Local face recognition. Everything here runs on this machine — no API key,
+# no upload, no per-image call to anybody.
 #
 #   pip install -r requirements-models.txt
 #
-# InsightFace downloads the ArcFace 'buffalo_l' pack (~280 MB) on first use, so
-# the first run needs network access. Without these packages the service still
-# runs — see app/services/face.py for what it falls back to and
-# GET /api/health for which backend is actually live.
+# On first use InsightFace downloads the buffalo_l pack (~281 MB) from GitHub
+# into CASEINTEL_FACE_MODEL_ROOT (default: backend/models/models/buffalo_l/).
+# That download is the only time the network is touched. Afterwards the machine
+# can be offline permanently and face matching still works — verified by
+# tests/test_vision.py, which severs the socket layer and runs the pipeline.
+#
+# The pack contains:
+#   det_10g.onnx      SCRFD-10GF face detector
+#   w600k_r50.onnx    ArcFace recognition, ResNet-50 trained on WebFace600K
+#   2d106det.onnx     106-point landmarks
+#   1k3d68.onnx       68-point 3D landmarks (supplies head pose)
+#   genderage.onnx    unused here
+#
+# Versions below are the ones this build was tested against, on CPU.
 
-insightface==0.7.3
-onnxruntime==1.24.1
+insightface==1.0.1
+onnxruntime==1.25.0
+
+# GPU instead of CPU: replace onnxruntime with onnxruntime-gpu, matching your
+# CUDA and cuDNN versions against the ONNX Runtime compatibility matrix, then
+# set CASEINTEL_FACE_DEVICE=cuda. Do not install both — they conflict.
+#
+#   pip uninstall -y onnxruntime
+#   pip install onnxruntime-gpu
+#
+# CPU is entirely usable: detection plus embedding of one image takes roughly
+# 100-300 ms on a modern laptop core, and a match run embeds nothing at query
+# time because embeddings are computed once on upload and stored.
 
 # Local text embeddings, used when no Gemini key is configured.
 # Downloads all-MiniLM-L6-v2 (~90 MB) on first use.

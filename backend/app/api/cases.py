@@ -244,10 +244,11 @@ async def upload_image(
 
     embedding, model_name, detected = face_service.embed_image(path)
 
-    # Gemini corroborates quality and reads soft attributes — never identity.
-    gemini_view = gemini.describe_image(path) if slot in ("face", "side") else None
-    if gemini_view:
-        report["gemini"] = gemini_view
+    # No cloud call happens here, deliberately. Detection, quality and the
+    # embedding are all computed on this machine. Sending a missing person's
+    # photograph to a third-party API to be described is not a trade this
+    # system makes, and an image endpoint that quietly does so is one policy
+    # change away from being unusable.
 
     image = Image(
         case_id=case.id, slot=slot, path=str(path), mime=file.content_type,

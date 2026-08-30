@@ -167,9 +167,20 @@ def effective_weights(
     fallback descriptor must not let facial similarity speak with the authority
     of a trained ArcFace model, so the weight — not just the score — shrinks.
     """
+    from app.config import settings
+
     weights = dict(BASE_WEIGHTS)
     for name in weights:
         weights[name] *= temporal_ctx.weight_for(name if name != "demographic" else "age")
-    # A face we can barely see should not hold a third of the budget.
-    weights["face"] *= max(0.15, quality_limit) * max(0.0, min(1.0, face_reliability))
+
+    # Image quality dampens facial evidence twice, and both are deliberate.
+    # apply_quality_cap already scaled the *score*; here the *weight* shrinks
+    # too, so a poor photograph both scores lower and counts for less. A face
+    # nobody can make out should not hold a third of the evidence budget.
+    #
+    # The floor stops it reaching exactly zero: a barely-usable image is weak
+    # evidence, not absent evidence, and driving the weight to zero would make
+    # the source vanish from coverage rather than register as thin.
+    floor = max(0.0, min(1.0, settings.face_quality_floor))
+    weights["face"] *= max(floor, quality_limit) * max(0.0, min(1.0, face_reliability))
     return weights

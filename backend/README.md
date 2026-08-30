@@ -220,12 +220,62 @@ projected interval is widened by a third of the gain applied and the attribute's
 weight decays faster for minors. A long projection is present as evidence and
 never decisive.
 
-### 2. Facial evidence is weighted by how much it has earned
+### 2. Face recognition runs entirely on this machine
+
+No cloud API touches a face — not for detection, not for quality, not for
+embedding, not for comparison. A photograph of a missing child is not something
+to hand to a vendor, and an image endpoint that quietly uploads evidence is one
+policy change away from being unusable. Gemini's role in this project is text
+and semantics only.
+
+`app/services/vision.py` is the whole face pipeline behind one client:
+
+```python
+client.check_quality(image)             # usable? why not?
+client.get_embedding(image)             # 512-D, L2-normalised
+client.cosine_similarity(a, b)          # identity similarity
+client.compare_faces(image_a, image_b)  # similarity plus both qualities
+```
+
+    image -> SCRFD detection -> quality gates -> 5-point alignment (112x112)
+          -> ArcFace embedding -> L2 normalisation -> cosine similarity
+
+The backend is InsightFace `buffalo_l`: an SCRFD-10GF detector and `w600k_r50`,
+a ResNet-50 trained on WebFace600K with the additive angular margin loss — the
+same objective implemented in `core/arcface.py`. The pack downloads once into
+`CASEINTEL_FACE_MODEL_ROOT`; after that the machine can be offline permanently.
+`tests/test_vision.py` proves it by severing the socket layer and running the
+whole pipeline through the hole.
+
+`FaceProvider` is the seam: swapping ArcFace for another model means writing one
+class with `detect` and `embed`. Nothing outside that module changes.
+
+**Quality is reported separately from identity**, because they answer different
+questions. `compare_faces` returns both:
+
+```json
+{"similarity": 0.86, "reference_quality": 0.92,
+ "candidate_quality": 0.71, "usable": true}
+```
+
+Merging them is how a blurred non-match becomes a confident lead. The gates —
+face present, exactly one face, frame size, box size, blur, exposure, pose — are
+all settings, because a CCTV-fed index and a passport-photo index do not share a
+sensible blur floor.
+
+Embeddings are stored but never serialised: the API returns similarity scores,
+never vectors.
+
+### 2a. Facial evidence is weighted by how much it has earned
 
 Two independent scalings apply before facial similarity reaches the ranking:
 
-* **Image quality** — the *lower* of the two image qualities caps the score. A
-  0.97 cosine off a blurred 80×80 crop is not 0.97 of evidence.
+* **Image quality** — the *lower* of the two image qualities caps the score, and
+  then shrinks the *weight* as well, so a poor photograph both scores lower and
+  counts for less. A 0.97 cosine off a blurred 80×80 crop is not 0.97 of
+  evidence. The weight floor (`CASEINTEL_FACE_QUALITY_FLOOR`) stops it reaching
+  zero: weak evidence is not absent evidence, and zero would drop the source out
+  of coverage rather than register as thin.
 * **Backend reliability** — measured, not assumed. `scripts/calibrate_face.py`
   reports the equal error rate of whichever backend is loaded, and
   `services/face.CALIBRATION` turns that into a weight multiplier.
@@ -356,14 +406,18 @@ app/
     names.py           asymmetric name agreement — may only ever raise a score
     adaptive.py        targeted questions, officer answer folding, distribution shape
     pipeline.py        the seven stages
+  core/auth.py         scrypt hashing, HMAC-signed session tokens
   services/
-    face.py            InsightFace ArcFace + calibrated fallback
+    vision.py          the local face pipeline: detect, quality, embed, compare
+    face.py            thin shim over VisionClient, kept for existing callers
     gemini.py          extraction, embeddings, narratives, image description
   synthetic.py         drawn portraits for seeding and tests
   seed.py              fictional corpus
 scripts/
   check_db.py          diagnose the database connection
   check_gemini.py      prove the Gemini key is live, not merely present
+  compare_faces.py     compare two images locally: quality, similarity, verdict
+  create_officer.py    create, list, disable and reset officer accounts
   reembed_marks.py     bring stored vectors onto the current embedding model
   calibrate_face.py    measure EER / AUC, print the calibration entry
   generate-india-geo.mjs   (frontend map geometry — see ../README.md)
@@ -378,7 +432,47 @@ represented. Seed portraits are drawn shapes, not generated likenesses — a
 demonstration corpus should not contain invented faces attached to invented
 case records.
 
-Before any real deployment: add authentication and per-jurisdiction
-authorisation (there is none — every endpoint is open), encrypt embeddings at
-rest, put the media directory behind object storage with signed URLs, and have
-the retention and consent model reviewed against the DPDP Act.
+---
+
+## Officer accounts
+
+```bash
+python scripts/create_officer.py --badge KA-INSP-4471 --name "A. Raghunathan" \
+    --rank "Insp." --station "Bengaluru City" --state Karnataka
+python scripts/create_officer.py --list
+```
+
+If the officer table is empty at startup, one account is created and its badge
+and one-time password are printed to the log, once. A fixed default password
+baked into a shipped product is a back door; this is a bootstrap for an empty
+database.
+
+Sign-in returns a signed token; the interface shows the account it belongs to in
+the top bar, and shows "Not signed in" when nobody is. Decisions — verifying a
+candidate, answering an adaptive question — are attributed to the signed-in
+account rather than to a name typed into a form, because a name a user can type
+is not attribution.
+
+```
+CASEINTEL_AUTH_SECRET=...        # required outside development
+CASEINTEL_AUTH_REQUIRED=true     # reject unauthenticated requests entirely
+```
+
+**What this is:** scrypt password hashing with per-user salts, constant-time
+comparison, HMAC-signed tokens with an expiry, roles, and login auditing. Built
+from the standard library — a JWT dependency would buy nothing here.
+
+**What this is not:** there is no refresh-token rotation, no revocation list, no
+device binding, no rate limiting on the login endpoint, and no multi-factor
+step. A real police deployment needs all of those and an identity provider it
+does not own. This stops the service being wide open; it is not a security
+posture for live case data.
+
+---
+
+## Before any real deployment
+
+Add per-jurisdiction authorisation (there is none — any signed-in officer sees
+every case), rate-limit the login endpoint, encrypt embeddings at rest, put the
+media directory behind object storage with signed URLs, and have the retention
+and consent model reviewed against the DPDP Act.

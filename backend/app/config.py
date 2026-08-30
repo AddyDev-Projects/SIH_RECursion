@@ -37,6 +37,17 @@ class Settings(BaseSettings):
 
     media_root: Path = BASE_DIR / "media"
 
+    # --- Authentication -------------------------------------------------
+    # Signing key for session tokens. MUST be set outside development: without
+    # it a random key is generated per process, so every restart signs everyone
+    # out. A hard-coded default would be worse than none — it would look like
+    # security while being none.
+    #   python -c "import secrets; print(secrets.token_urlsafe(48))"
+    auth_secret: str | None = None
+    auth_token_ttl_seconds: int = 8 * 3600      # one shift
+    auth_required: bool = False                 # true: reject unauthenticated reads too
+    auth_seed_demo_officer: bool = True         # create a first login if none exists
+
     # --- Gemini ---------------------------------------------------------
     # Used for: structured extraction from free-text marks, text embeddings,
     # evidence narratives, and image quality / soft-attribute reads.
@@ -75,6 +86,43 @@ class Settings(BaseSettings):
     face_model_pack: str = "buffalo_l"
     face_model_root: Path = BASE_DIR / "models"
     face_embedding_dim: int = 512
+
+    # Inference device. "auto" uses CUDA when onnxruntime-gpu is installed and a
+    # device is visible, otherwise CPU. "cpu" or "cuda" force one.
+    face_device: str = "auto"
+    face_det_size: int = 640              # detector input, square; 320 is faster
+
+    # --- Face quality gates ---------------------------------------------
+    # Every one of these is a threshold rather than a literal buried in code,
+    # because the right value depends on the imagery a deployment actually
+    # receives. A CCTV-fed index and a passport-photo index do not share a
+    # sensible blur floor.
+    face_min_image_side_px: int = 160     # smaller frames cannot carry a usable face
+    face_min_box_side_px: int = 64        # face smaller than this is guesswork
+    face_min_sharpness: float = 0.22      # normalised, see core/quality.py
+    face_min_brightness: float = 40.0     # mean luminance, 0-255
+    face_max_brightness: float = 215.0
+    face_max_yaw_deg: float = 35.0        # pose limits, when the detector reports pose
+    face_max_pitch_deg: float = 30.0
+    face_min_quality: float = 0.35        # below this an image is not usable for identity
+    face_multiple_faces_usable: bool = False   # a group photo identifies nobody
+
+    # --- Face matching --------------------------------------------------
+    # Cosine similarity marking the midpoint of the evidence curve.
+    #
+    # 0.36 sits in the middle of the 0.30–0.45 range InsightFace reports for its
+    # recognition packs at a false-match rate of 1e-4 to 1e-5, and toward the
+    # conservative end of it. The asymmetry of the error matters here: a false
+    # match sends officers to the wrong family, so this is deliberately not
+    # tuned for recall.
+    #
+    # It is a starting point, not a measurement. InsightFace's own guidance is
+    # to derive the threshold from the impostor distribution of the population
+    # you actually serve and to recompute it whenever the model or the data
+    # changes — scripts/calibrate_face.py does exactly that.
+    face_match_threshold: float = 0.36
+    face_target_fmr: float = 1e-4         # used by calibrate_face.py to pick a threshold
+    face_quality_floor: float = 0.15      # quality can dampen face weight to this, never zero
 
     # --- Matching -------------------------------------------------------
     hard_search_geo_degrees: float = 14.0   # bounding-box prefilter, ~1500 km

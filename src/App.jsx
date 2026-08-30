@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect } from 'react';
 import { BackendProvider } from './api/BackendContext';
+import { SessionProvider, useSession } from './api/SessionContext';
 import Backdrop from './components/Backdrop';
 import TopNav from './components/TopNav';
 import Landing from './pages/Landing';
@@ -11,8 +12,9 @@ import Comparison from './pages/Comparison';
 import CaseDetail from './pages/CaseDetail';
 import Geospatial from './pages/Geospatial';
 import Analytics from './pages/Analytics';
+import SignIn from './pages/SignIn';
 
-export default function App() {
+function Shell() {
   const [route, setRoute] = useState('landing');
   const [params, setParams] = useState({});
 
@@ -28,12 +30,25 @@ export default function App() {
       : `CASE//INTEL — ${route.charAt(0).toUpperCase() + route.slice(1)}`;
   }, [route]);
 
+  const { officer, authRequired, loading } = useSession();
+
   if (route === 'landing') {
+    return (<><Backdrop /><Landing go={go} /></>);
+  }
+
+  // When the deployment requires sign-in, no screen renders without it. The
+  // check is a convenience for the interface — the server enforces it too, and
+  // a client-side gate alone would be decoration.
+  if (authRequired && !officer && !loading) {
     return (
-      <BackendProvider>
+      <>
         <Backdrop />
-        <Landing go={go} />
-      </BackendProvider>
+        <div className="app">
+          <main className="shell page-enter">
+            <SignIn onDone={() => go('dashboard')} />
+          </main>
+        </div>
+      </>
     );
   }
 
@@ -46,10 +61,11 @@ export default function App() {
     case: <CaseDetail go={go} params={params} />,
     geo: <Geospatial go={go} />,
     analytics: <Analytics go={go} />,
+    signin: <SignIn onDone={() => go('dashboard')} onSkip={() => go('dashboard')} />,
   };
 
   return (
-    <BackendProvider>
+    <>
       <Backdrop />
       <div className="app">
         <TopNav route={route} go={go} />
@@ -57,6 +73,16 @@ export default function App() {
           {pages[route] || pages.dashboard}
         </main>
       </div>
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <BackendProvider>
+      <SessionProvider>
+        <Shell />
+      </SessionProvider>
     </BackendProvider>
   );
 }

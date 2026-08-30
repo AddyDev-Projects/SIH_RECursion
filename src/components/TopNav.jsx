@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef } from 'react';
 import {
   LayoutDashboard, FolderSearch, FilePlus2, GitCompareArrows, Map, ChartNoAxesCombined,
-  Bell, ShieldCheck, ChevronDown, Activity, LogOut, X,
+  Bell, ShieldCheck, ChevronDown, Activity, LogOut, LogIn, X,
 } from 'lucide-react';
-import { OFFICER, NOTIFICATIONS } from '../data/sample';
+import { NOTIFICATIONS } from '../data/sample';
 import { useBackend } from '../api/BackendContext';
+import { useSession } from '../api/SessionContext';
 import { Tip } from './ui';
 
 const NAV = [
@@ -22,6 +23,11 @@ export default function TopNav({ route, go }) {
   const [openMenu, setOpenMenu] = useState(null); // 'notif' | 'profile' | 'mobile'
   const wrapRef = useRef(null);
   const { online } = useBackend();
+  const { officer, signOut } = useSession();
+
+  const initials = (officer?.name || '')
+    .split(/\s+/).filter(Boolean).slice(0, 2)
+    .map((part) => part[0]).join('').toUpperCase() || '—';
 
   useEffect(() => {
     const h = (e) => { if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpenMenu(null); };
@@ -104,29 +110,58 @@ export default function TopNav({ route, go }) {
           )}
         </div>
 
-        {/* profile */}
+        {/* profile — the account actually signed in, from the server */}
         <div style={{ position: 'relative' }}>
-          <button className="profilebtn" onClick={() => setOpenMenu(openMenu === 'profile' ? null : 'profile')}>
-            <span className="avatar">AR</span>
-            <span className="profilemeta">
-              <span style={{ fontSize: 12, fontWeight: 500, display: 'block', lineHeight: 1.25 }}>{OFFICER.name}</span>
-              <span className="mono" style={{ fontSize: 9, color: 'var(--dim)', letterSpacing: '.1em' }}>{OFFICER.badge}</span>
-            </span>
-            <ChevronDown size={13} strokeWidth={2} color="var(--dim)" />
-          </button>
-          {openMenu === 'profile' && (
-            <div className="menu" style={{ width: 260 }}>
+          {officer ? (
+            <button className="profilebtn" onClick={() => setOpenMenu(openMenu === 'profile' ? null : 'profile')}>
+              <span className="avatar">{initials}</span>
+              <span className="profilemeta">
+                <span style={{ fontSize: 12, fontWeight: 500, display: 'block', lineHeight: 1.25 }}>
+                  {officer.display_name}
+                </span>
+                <span className="mono" style={{ fontSize: 9, color: 'var(--dim)', letterSpacing: '.1em' }}>
+                  {officer.badge}
+                </span>
+              </span>
+              <ChevronDown size={13} strokeWidth={2} color="var(--dim)" />
+            </button>
+          ) : (
+            /* Nobody is signed in. Saying so is the point — a plausible name
+               here would teach officers to ignore the one place that says who
+               is accountable for a decision. */
+            <button className="profilebtn" onClick={() => go('signin')}>
+              <span className="avatar" style={{ background: 'rgba(126,165,224,.14)', color: 'var(--dim)' }}>
+                —
+              </span>
+              <span className="profilemeta">
+                <span style={{ fontSize: 12, fontWeight: 500, display: 'block', lineHeight: 1.25 }}>
+                  Not signed in
+                </span>
+                <span className="mono" style={{ fontSize: 9, color: 'var(--dim)', letterSpacing: '.1em' }}>
+                  SIGN IN
+                </span>
+              </span>
+              <LogIn size={13} strokeWidth={2} color="var(--dim)" />
+            </button>
+          )}
+
+          {openMenu === 'profile' && officer && (
+            <div className="menu" style={{ width: 270 }}>
               <div style={{ padding: '13px 14px', borderBottom: '1px solid var(--line)' }}>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>{OFFICER.name}</div>
-                <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3 }}>{OFFICER.unit}</div>
-                <div className="row gap-8 mt-8">
-                  <span className="badge badge-green"><ShieldCheck size={9} />{OFFICER.clearance}</span>
-                  <span className="badge badge-gray">{OFFICER.badge}</span>
+                <div style={{ fontSize: 13, fontWeight: 600 }}>{officer.display_name}</div>
+                <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 3 }}>
+                  {[officer.station, officer.state].filter(Boolean).join(', ') || 'Station not recorded'}
+                </div>
+                <div className="row gap-8 mt-8 wrap">
+                  <span className="badge badge-green">
+                    <ShieldCheck size={9} />{(officer.role || 'inspector').toUpperCase()}
+                  </span>
+                  <span className="badge badge-gray">{officer.badge}</span>
                 </div>
               </div>
-              <button className="menurow as-btn" onClick={() => go('landing')}>
+              <button className="menurow as-btn" onClick={() => { signOut(); setOpenMenu(null); go('signin'); }}>
                 <LogOut size={14} strokeWidth={1.9} color="var(--muted)" />
-                <span style={{ fontSize: 12.5 }}>Exit investigation portal</span>
+                <span style={{ fontSize: 12.5 }}>Sign out</span>
               </button>
             </div>
           )}
