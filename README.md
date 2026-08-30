@@ -1,4 +1,5 @@
 # CASE//INTEL — Missing Person & Unidentified Person Case Intelligence
+## Demo video link: https://drive.google.com/file/d/1ADqSvq6jCWj1EfBuRo9Uxa0PsjPpPpTh/view?usp=sharing
 
 AI-assisted case intelligence for missing and unidentified person investigations:
 a React investigation console and a FastAPI matching service. **All case data is
