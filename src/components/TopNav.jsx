@@ -1,9 +1,8 @@
 import { useState, useEffect, useRef } from 'react';
 import {
   LayoutDashboard, FolderSearch, FilePlus2, GitCompareArrows, Map, ChartNoAxesCombined,
-  Bell, ShieldCheck, ChevronDown, Activity, LogOut, LogIn, X,
+  ShieldCheck, ChevronDown, Activity, LogOut, LogIn, X,
 } from 'lucide-react';
-import { NOTIFICATIONS } from '../data/sample';
 import { useBackend } from '../api/BackendContext';
 import { useSession } from '../api/SessionContext';
 import { Tip } from './ui';
@@ -17,10 +16,8 @@ const NAV = [
   { id: 'analytics', label: 'Analytics',         Icon: ChartNoAxesCombined },
 ];
 
-const TONE_COL = { amber: '#ffb156', cyan: '#35d6ff', green: '#35dfa0', gray: '#7d90ae' };
-
 export default function TopNav({ route, go }) {
-  const [openMenu, setOpenMenu] = useState(null); // 'notif' | 'profile' | 'mobile'
+  const [openMenu, setOpenMenu] = useState(null); // 'profile' | 'mobile'
   const wrapRef = useRef(null);
   const { online } = useBackend();
   const { officer, signOut } = useSession();
@@ -82,33 +79,6 @@ export default function TopNav({ route, go }) {
             DEMO
           </span>
         )}
-
-        {/* notifications */}
-        <div style={{ position: 'relative' }}>
-          <button className="iconbtn" onClick={() => setOpenMenu(openMenu === 'notif' ? null : 'notif')}
-                  aria-label="Notifications">
-            <Bell size={16} strokeWidth={1.9} />
-            <i className="dotmark" />
-          </button>
-          {openMenu === 'notif' && (
-            <div className="menu" style={{ width: 322 }}>
-              <div className="row between" style={{ padding: '11px 13px', borderBottom: '1px solid var(--line)' }}>
-                <span className="eyebrow">Activity</span>
-                <span className="badge badge-cyan">4 NEW</span>
-              </div>
-              {NOTIFICATIONS.map((n) => (
-                <div key={n.id} className="menurow">
-                  <i style={{ background: TONE_COL[n.tone], boxShadow: `0 0 8px ${TONE_COL[n.tone]}` }} />
-                  <div className="grow">
-                    <div style={{ fontSize: 12.5, fontWeight: 500 }}>{n.title}</div>
-                    <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>{n.body}</div>
-                    <div className="mono" style={{ fontSize: 9.5, color: 'var(--faint)', marginTop: 4 }}>{n.t}</div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
 
         {/* profile — the account actually signed in, from the server */}
         <div style={{ position: 'relative' }}>

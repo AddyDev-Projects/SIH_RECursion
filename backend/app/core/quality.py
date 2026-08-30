@@ -1,7 +1,7 @@
 """Image quality assessment — a thin shim over ``VisionClient.check_quality``.
 
 Quality is not cosmetic here: it caps how much facial similarity is allowed to
-influence a ranking (see ``fusion.apply_quality_cap``). The measurement itself
+influence a ranking (see ``fusion.weigh_by_quality``). The measurement itself
 lives in ``app/services/vision.py`` alongside detection, because the two share
 the face box and running them separately meant detecting twice.
 

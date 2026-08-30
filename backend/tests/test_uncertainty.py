@@ -1,7 +1,7 @@
 """The uncertainty contract — the property the whole system rests on."""
 import pytest
 
-from app.core.fusion import SourceScore, apply_quality_cap, fuse
+from app.core.fusion import SourceScore, fuse, weigh_by_quality
 from app.core.uncertainty import Interval, Mode, compare, compare_categorical, overlaps
 
 
@@ -138,16 +138,95 @@ class TestFusion:
         assert fuse([]).confidence == 0.0
         assert fuse([SourceScore("a", None, 1.0)]).confidence == 0.0
 
+    def test_dampened_evidence_lowers_coverage(self):
+        """Weight lost to poor imagery is charged against coverage.
+
+        It is measured against what the source could have been worth, so it
+        registers as evidence the case never got rather than being silently
+        redistributed to whatever else happened to be recorded.
+        """
+        others = [SourceScore("b", 0.9, 0.4), SourceScore("c", 0.9, 0.3)]
+        full = fuse([SourceScore("a", 0.9, 0.3, capacity=0.3), *others])
+        dampened = fuse([SourceScore("a", 0.9, 0.03, capacity=0.3), *others])
+        assert dampened.coverage < full.coverage
+        assert dampened.confidence < full.confidence
+
+    def test_degrading_image_quality_is_monotonic(self):
+        """A worsening photograph must lower confidence, and keep lowering it.
+
+        The face agrees perfectly throughout; only the quality the comparison
+        can be trusted at changes. Before coverage was measured against source
+        capacity, this curve turned back upward at the bottom: the weak face
+        weight was being averaged out rather than counted as missing evidence,
+        so a worse photograph produced a *higher* score.
+        """
+        others = [SourceScore("marks", 0.75, 0.26), SourceScore("demo", 0.85, 0.18)]
+        seen = []
+        for factor in (1.0, 0.8, 0.6, 0.4, 0.2, 0.05):
+            r = fuse([
+                SourceScore("face", 1.0, 0.34 * factor, capacity=0.34),
+                *others,
+            ])
+            seen.append(round(r.confidence, 6))
+        assert seen == sorted(seen, reverse=True), seen
+
+    def test_a_poor_photograph_is_not_evidence_against(self):
+        """A perfect match on weak imagery must not score below no imagery.
+
+        Quality scales how much the comparison counts, not what it says. When
+        quality scaled the score instead, a flawless match on a mediocre
+        photograph landed *below* the same candidate with no photograph at all.
+        """
+        others = [SourceScore("marks", 0.75, 0.26), SourceScore("demo", 0.85, 0.18)]
+        no_photo = fuse([SourceScore("face", None, 0.34, capacity=0.34), *others])
+        poor_photo = fuse([SourceScore("face", 1.0, 0.34 * 0.06, capacity=0.34), *others])
+        assert poor_photo.confidence >= no_photo.confidence
+
+    def test_an_untrusted_backend_cannot_outscore_a_trusted_one(self):
+        """The fallback descriptor must not beat real ArcFace on equal evidence.
+
+        Its weight is shrunk to 8% because it is barely better than chance. If
+        that shrinkage only redistributed influence, the near-useless backend
+        would score *higher* than the trustworthy one on identical inputs.
+        """
+        others = [SourceScore("marks", 0.9, 0.26), SourceScore("demo", 0.9, 0.18)]
+        trusted = fuse([SourceScore("face", 0.6, 0.34, capacity=0.34), *others])
+        fallback = fuse([SourceScore("face", 0.6, 0.34 * 0.08, capacity=0.34), *others])
+        assert fallback.confidence < trusted.confidence
+
 
 class TestQualityCap:
     def test_lower_quality_governs(self):
-        adjusted, limit = apply_quality_cap(0.94, 0.92, 0.81)
+        adjusted, limit, factor = weigh_by_quality(0.94, 0.92, 0.81)
         assert limit == pytest.approx(0.81)
-        assert adjusted == pytest.approx(0.94 * 0.81)
+        # The similarity is reported as measured; quality rides the weight.
+        assert adjusted == pytest.approx(0.94)
+        assert factor == pytest.approx(1.0)
 
     def test_absent_face_score_stays_absent(self):
-        assert apply_quality_cap(None, 0.9, 0.9)[0] is None
+        assert weigh_by_quality(None, 0.9, 0.9)[0] is None
 
     def test_missing_quality_falls_back_to_a_penalty(self):
-        adjusted, limit = apply_quality_cap(1.0, None, None)
-        assert 0 < limit < 1 and adjusted == limit
+        adjusted, limit, factor = weigh_by_quality(1.0, None, None)
+        assert 0 < limit < 1
+        assert 0 < factor < 1
+        assert adjusted == pytest.approx(1.0)
+
+    def test_a_good_photograph_keeps_its_evidence(self):
+        """The reference-quality probe is not taxed for failing to be perfect.
+
+        quality_score tops out near 0.78 on real imagery, so treating 1.0 as
+        the target meant an image compared against *itself* kept only ~0.69 of
+        its facial evidence and nothing could ever score higher.
+        """
+        _adjusted, _limit, factor = weigh_by_quality(1.0, 0.78, 0.78)
+        assert factor == pytest.approx(1.0)
+
+    def test_a_barely_usable_photograph_keeps_almost_none(self):
+        _adjusted, _limit, factor = weigh_by_quality(1.0, 0.36, 0.36)
+        assert factor < 0.1
+
+    def test_an_unusable_photograph_is_absent_not_zero(self):
+        adjusted, _limit, factor = weigh_by_quality(1.0, 0.30, 0.30)
+        assert factor == pytest.approx(0.0)
+        assert adjusted is None

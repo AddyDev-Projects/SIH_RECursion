@@ -124,6 +124,22 @@ class Settings(BaseSettings):
     face_target_fmr: float = 1e-4         # used by calibrate_face.py to pick a threshold
     face_quality_floor: float = 0.15      # quality can dampen face weight to this, never zero
 
+    # The quality score a genuinely good probe photograph earns — the point at
+    # which facial evidence is allowed to count for its full weight.
+    #
+    # quality_score is an index, not a probability, and its components trade off
+    # against each other: upscaling raises the resolution term while lowering
+    # sharpness, and the exposure term only approaches 1.0 for an image whose
+    # mean luminance sits exactly at mid-grey. Measured over tight, sharp,
+    # well-exposed portraits it tops out around 0.78. Treating 1.0 as the target
+    # therefore taxed every comparison — a photograph compared against *itself*
+    # scored 0.69 of the available facial evidence and could never do better.
+    #
+    # Quality is normalised against the span from face_min_quality to this value
+    # before it caps a score or a weight, so a good photograph counts fully and
+    # a barely-usable one counts for almost nothing.
+    face_quality_reference: float = 0.75
+
     # --- Matching -------------------------------------------------------
     hard_search_geo_degrees: float = 14.0   # bounding-box prefilter, ~1500 km
     max_candidates_returned: int = 12

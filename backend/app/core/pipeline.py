@@ -23,7 +23,8 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.core import geo, hard_search, names, semantic, temporal
 from app.core.arcface import cosine_similarity, similarity_to_score
-from app.core.fusion import Bonus, SourceScore, apply_quality_cap, effective_weights, fuse
+from app.core.fusion import (Bonus, SourceScore, capacity_weights, effective_weights,
+                             fuse, weigh_by_quality)
 from app.core.uncertainty import Interval, Mode, compare, compare_categorical, overlaps
 from app.db.models import Case
 from app.services import face as face_service
@@ -393,15 +394,21 @@ def run_match(db: Session, probe: Case, *, limit: int | None = None) -> dict:
     qual = Stage("quality", "Quality Adjustment")
     with _Timer(qual):
         for r in rows:
-            adjusted, quality_limit = apply_quality_cap(
+            adjusted, quality_limit, quality_fac = weigh_by_quality(
                 r["scores"].get("face_raw"),
                 r["detail"].get("probe_quality"),
                 r["detail"].get("candidate_quality"),
             )
             r["scores"]["face"] = adjusted
+            # The raw limiting quality is what gets reported against the image;
+            # the normalised factor is what actually caps score and weight.
             r["detail"]["quality_limit"] = quality_limit
+            r["detail"]["quality_factor"] = quality_fac
         qual.remaining = len(rows)
-        qual.detail = "Facial similarity scaled by the lower of the two image-quality scores."
+        qual.detail = (
+            "Facial evidence weighted by the lower of the two image-quality scores; "
+            "imagery below the usability floor carries no facial evidence at all."
+        )
     stages.append(qual)
 
     # --- 07 confidence ranking --------------------------------------------
@@ -411,9 +418,14 @@ def run_match(db: Session, probe: Case, *, limit: int | None = None) -> dict:
         for r in rows:
             weights = effective_weights(
                 r["ctx"],
-                r["detail"].get("quality_limit", 1.0),
+                r["detail"].get("quality_factor", 1.0),
                 r["detail"].get("face_reliability", 1.0),
             )
+            # What the face was worth before quality and backend trust dampened
+            # it. fuse charges the difference against coverage, so a poor
+            # photograph lowers confidence instead of merely handing its share
+            # of the vote to the other sources.
+            caps = capacity_weights(r["ctx"])
             # A name may only ever raise a score. A disagreement returns None
             # and is indistinguishable from an unrecorded name, so aliases,
             # transliterations and typing errors cannot eliminate a candidate.
@@ -425,7 +437,8 @@ def run_match(db: Session, probe: Case, *, limit: int | None = None) -> dict:
             )]
 
             fused = fuse([
-                SourceScore("face", r["scores"].get("face"), weights["face"]),
+                SourceScore("face", r["scores"].get("face"), weights["face"],
+                            capacity=caps["face"]),
                 SourceScore("marks", r["scores"].get("marks"), weights["marks"]),
                 SourceScore("demographic", r["scores"].get("demographic"), weights["demographic"]),
                 SourceScore("time", r["scores"].get("time"), weights["time"]),

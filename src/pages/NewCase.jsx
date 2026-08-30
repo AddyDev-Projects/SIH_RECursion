@@ -56,7 +56,6 @@ function toApiPayload(f) {
     circumstances: f.circumstances || null,
     clothing: f.clothing || null,
     appearance: f.appearance || null,
-    priority: 'ACTIVE',
     officer: null,
     marks: f.marks.map((m) => ({
       kind: m.kind || null,
@@ -148,6 +147,19 @@ export default function NewCase({ go, params }) {
   const { online } = useBackend();
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
 
+  // Preview blob URLs are revoked when the whole wizard goes away, not when a
+  // step does. Keying this to f.images (or to StepImages' own lifetime) revoked
+  // URLs that were still on screen: attaching a second image blanked the first,
+  // and stepping to Review and back blanked them all. Replacement and removal
+  // are revoked explicitly where they happen, in StepImages.
+  const livePreviews = useRef([]);
+  useEffect(() => { livePreviews.current = f.images; }, [f.images]);
+  useEffect(() => () => {
+    for (const img of livePreviews.current) {
+      if (img.preview) URL.revokeObjectURL(img.preview);
+    }
+  }, []);
+
   useEffect(() => {
     if (!editId) return;
     let cancelled = false;
@@ -230,7 +242,7 @@ export default function NewCase({ go, params }) {
         {step === 2 && <StepPhysical f={f} set={set} />}
         {step === 3 && <StepLastKnown f={f} set={set} />}
         {step === 4 && <StepMarks f={f} set={set} />}
-        {step === 5 && <StepImages f={f} set={set} />}
+        {step === 5 && <StepImages f={f} set={set} online={online} />}
         {step === 6 && <StepReview f={f} />}
       </div>
 
@@ -692,16 +704,10 @@ const SLOTS = [
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/bmp'];
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 
-function StepImages({ f, set }) {
+function StepImages({ f, set, online }) {
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState('');
   const inputs = useRef({});
-
-  useEffect(() => () => {
-    for (const img of f.images) {
-      if (img.preview) URL.revokeObjectURL(img.preview);
-    }
-  }, [f.images]);
 
   const choose = async (slot, file) => {
     if (!file) return;

@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from app.config import settings
-from app.core.fusion import apply_quality_cap, effective_weights
+from app.core.fusion import effective_weights, weigh_by_quality
 from app.services import vision
 from app.services.vision import (
     ARCFACE_MODEL, FALLBACK_MODEL, DetectedFace, LocalDescriptorProvider,
@@ -221,12 +221,26 @@ class TestQualityGates:
 
 # ------------------------------------------------- quality dampens weight --
 class TestQualityDampensFacialEvidence:
-    """Poor imagery must lower facial influence twice: score and weight."""
+    """Poor imagery must lower how much facial evidence counts."""
 
-    def test_the_weaker_image_governs_the_score(self):
-        capped, limiting = apply_quality_cap(0.9, 0.95, 0.30)
+    def test_the_weaker_image_governs(self):
+        score, limiting, factor = weigh_by_quality(0.9, 0.95, 0.55)
+        assert limiting == pytest.approx(0.55)
+        # The similarity is reported as measured; quality rides the weight, so
+        # that "the image is poor" never masquerades as "the faces disagree".
+        assert score == pytest.approx(0.9)
+        assert 0.0 < factor < 1.0
+
+    def test_an_unusable_image_carries_no_evidence_rather_than_zero(self):
+        """Below the floor the face source goes absent, not to zero.
+
+        A 0.0 reads as "these faces disagree" and would penalise the candidate;
+        the honest statement is that the photograph cannot answer the question.
+        """
+        capped, limiting, factor = weigh_by_quality(0.9, 0.95, 0.30)
         assert limiting == pytest.approx(0.30)
-        assert capped == pytest.approx(0.27)
+        assert factor == pytest.approx(0.0)
+        assert capped is None
 
     def test_the_weight_shrinks_with_quality(self):
         class Ctx:

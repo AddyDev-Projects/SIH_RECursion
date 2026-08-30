@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import {
   ArrowLeft, MapPin, CalendarDays, Shirt, Fingerprint, Radar, ChevronRight,
-  Pencil, ShieldCheck, Image as ImageIcon, NotebookPen, Sparkles, Trash2, Loader2,
+  Pencil, ShieldCheck, Image as ImageIcon, Sparkles, Trash2, Loader2,
 } from 'lucide-react';
 import { CASES, TIMELINE, CANDIDATES } from '../data/sample';
 import { deleteCase, getCase, listRuns, getRun, listVerifications, adaptCase, adaptCandidate } from '../api/client';
@@ -14,7 +14,7 @@ import {
   Badge, EvidenceBar, ConfidenceRing, HumanLoopNotice, Reveal, confColor, confLabel,
 } from '../components/ui';
 
-const TABS = ['Overview', 'Timeline', 'Evidence', 'Potential Matches', 'AI Analysis', 'Investigation Notes'];
+const TABS = ['Overview', 'Timeline', 'Evidence', 'Potential Matches', 'AI Analysis'];
 const TL_COL = { cyan: '#35d6ff', violet: '#8b7dff', amber: '#ffb156', green: '#35dfa0', gray: '#7d90ae' };
 
 export default function CaseDetail({ go, params }) {
@@ -42,6 +42,11 @@ export default function CaseDetail({ go, params }) {
     null, [latestRunId],
   );
   const runCandidates = run.data ? (run.data.candidates ?? []).map(adaptCandidate) : null;
+
+  // GET /api/cases/{id} does not carry top_confidence — only the list endpoint
+  // does — so reading it off the record left this header permanently showing
+  // 0%. The stored run already loaded on this page holds the real number.
+  const topConfidence = live ? (runCandidates?.[0]?.confidence ?? null) : c.confidence;
 
   const verifications = useApiData(
     (signal) => listVerifications(requested, signal).catch(() => []), [], [requested]);
@@ -113,7 +118,11 @@ export default function CaseDetail({ go, params }) {
             </div>
 
             <div className="row gap-16 wrap" style={{ alignItems: 'center' }}>
-              <ConfidenceRing value={c.confidence} size={88} stroke={6} label="TOP MATCH" />
+              {topConfidence == null ? (
+                <NoTopMatch />
+              ) : (
+                <ConfidenceRing value={topConfidence} size={88} stroke={6} label="TOP MATCH" />
+              )}
               <div className="stack gap-9">
                 <button className="btn btn-primary btn-sm" onClick={() => go('match', { id: c.id })}>
                   <Radar size={13} strokeWidth={2.1} /> Match intelligence
@@ -149,7 +158,6 @@ export default function CaseDetail({ go, params }) {
                       rows={runCandidates} loading={run.loading || runs.loading} />
         )}
         {tab === 'AI Analysis' && <AnalysisTab c={c} top={runCandidates?.[0] ?? null} run={run.data} />}
-        {tab === 'Investigation Notes' && <NotesTab c={c} live={live} />}
       </div>
     </div>
   );
@@ -253,6 +261,19 @@ function buildTimeline(c, runs, verifications) {
     .sort((a, b) => (a.at?.getTime() ?? 0) - (b.at?.getTime() ?? 0))
     .map((e) => ({ ...e, t: label(e.at) }));
 }
+
+/** No run has been made against this case, so there is no top match to show.
+ *  A 0% ring reads as "the best candidate scored zero", which is a different
+ *  and much more alarming claim than "nothing has been compared yet". */
+function NoTopMatch() {
+  return (
+    <div className="stack gap-4" style={{ width: 88, textAlign: 'center', color: 'var(--dim)' }}>
+      <span className="num" style={{ fontSize: 20, fontWeight: 600 }}>—</span>
+      <span className="mono" style={{ fontSize: 8.5, letterSpacing: '.13em' }}>NOT YET MATCHED</span>
+    </div>
+  );
+}
+
 
 function TimelineTab({ events, live }) {
   if (live && !events.length) {
@@ -524,45 +545,3 @@ function SourceWeights({ sources, scores }) {
   );
 }
 
-/* ---------------------------------------------------------------- */
-function NotesTab({ c, live }) {
-  const [notes, setNotes] = useState(live ? [] : [
-    { t: '27 Aug 2026 · 10:12', who: c.officer, body: 'Confirmed presence of left-eyebrow scar against candidate #01 imagery. Requested hospital records from the originating district for cross-verification.' },
-    { t: '19 Aug 2026 · 16:40', who: 'SI. K. Deshmukh', body: 'Family contacted regarding the new Chennai record. Advised that no identification is confirmed and that verification is pending.' },
-  ]);
-  const [draft, setDraft] = useState('');
-
-  const add = () => {
-    if (!draft.trim()) return;
-    setNotes([{ t: 'Just now', who: c.officer, body: draft.trim() }, ...notes]);
-    setDraft('');
-  };
-
-  return (
-    <div className="stack gap-16" style={{ maxWidth: 900 }}>
-      <div className="panel ticked panel-pad stack gap-12">
-        <span className="section-title"><NotebookPen size={12} strokeWidth={2} style={{ marginLeft: -2 }} /> Add investigation note</span>
-        <textarea className="textarea" value={draft} onChange={(e) => setDraft(e.target.value)}
-                  placeholder="Record an observation, an action taken, or a verification outcome…" />
-        <button className="btn btn-primary btn-sm" style={{ alignSelf: 'flex-start' }} onClick={add}>Save note</button>
-      </div>
-
-      <div className="stack gap-12">
-        {!notes.length && (
-          <div className="panel flat" style={{ padding: 18, color: 'var(--muted)', fontSize: 12.5 }}>
-            No investigation notes are stored for this case yet.
-          </div>
-        )}
-        {notes.map((n, i) => (
-          <div key={i} className="panel flat" style={{ padding: 15, animation: `fadeUp .45s ${i * 60}ms var(--ease-out) both` }}>
-            <div className="row between wrap gap-10">
-              <span style={{ fontSize: 12.5, fontWeight: 600 }}>{n.who}</span>
-              <span className="mono" style={{ fontSize: 10, color: 'var(--faint)' }}>{n.t}</span>
-            </div>
-            <p style={{ fontSize: 12.5, color: 'var(--text-2)', marginTop: 8, lineHeight: 1.7 }}>{n.body}</p>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
