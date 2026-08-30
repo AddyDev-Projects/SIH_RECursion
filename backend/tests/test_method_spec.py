@@ -262,3 +262,120 @@ class TestTheMethodOnRealRecords:
         assert demo["height_growth_applied_cm"]["probe"] > 25
         assert demo["height"] > 0.5          # agreement, not the -1.0 of a raw compare
         assert demo["age"] > 0.5
+
+
+# ------------------------------------------------- what the search searches --
+class TestTheSearchDirection:
+    """A record is only ever compared with the opposite type.
+
+    The purpose is to connect a missing-person report to an unidentified
+    person. Comparing two missing-person reports with each other produces
+    confident-looking nonsense, so the constraint is enforced in SQL at the
+    first stage rather than filtered out afterwards.
+    """
+
+    @staticmethod
+    def _pair(db):
+        """Four fresh records: two of each type.
+
+        Case numbers are unique per call because the test database is shared
+        across the session — reusing a fixed number raises on the second test
+        and leaves the session poisoned for the rest of the file.
+        """
+        from datetime import datetime
+        from uuid import uuid4
+
+        from app.db.models import Case
+        now = datetime.now()
+        tag = uuid4().hex[:8]
+        common = dict(
+            sex="Female", age_mode="range", age_lo=30, age_hi=34, age_observed_on=now,
+            height_mode="exact", height_lo=158, height_hi=158, last_seen_at=now,
+            lat=19.07, lon=72.87, state="Maharashtra",
+            location_text="Mumbai, Maharashtra", priority="ACTIVE",
+        )
+        rows = [
+            Case(case_number=f"DIR-MISSING-A-{tag}", case_type="missing", name="Asha Patil", **common),
+            Case(case_number=f"DIR-MISSING-B-{tag}", case_type="missing", name="Meera Joshi", **common),
+            Case(case_number=f"DIR-UNID-A-{tag}", case_type="unidentified", name=None, **common),
+            Case(case_number=f"DIR-UNID-B-{tag}", case_type="unidentified", name=None, **common),
+        ]
+        db.add_all(rows)
+        db.commit()
+        return {r.case_number.rsplit("-", 1)[0]: r for r in rows}
+
+    def test_a_missing_person_is_searched_against_unidentified_records(self, db):
+        from app.core import pipeline
+
+        rows = self._pair(db)
+        out = pipeline.run_match(db, rows["DIR-MISSING-A"])
+        returned = out["candidates"] + out["withheld"]
+
+        assert returned, "the run produced nothing at all"
+        assert {c["case"].case_type for c in returned} == {"unidentified"}
+        assert rows["DIR-MISSING-B"].case_number not in {c["case"].case_number for c in returned}
+
+    def test_an_unidentified_record_is_searched_against_missing_persons(self, db):
+        from app.core import pipeline
+
+        rows = self._pair(db)
+        out = pipeline.run_match(db, rows["DIR-UNID-A"])
+        returned = out["candidates"] + out["withheld"]
+
+        assert returned
+        assert {c["case"].case_type for c in returned} == {"missing"}
+
+    def test_a_record_is_never_matched_against_itself(self, db):
+        from app.core import pipeline
+
+        rows = self._pair(db)
+        out = pipeline.run_match(db, rows["DIR-MISSING-A"])
+        returned = out["candidates"] + out["withheld"]
+        assert rows["DIR-MISSING-A"].case_number not in {c["case"].case_number for c in returned}
+
+
+class TestNothingFoundIsStillAnAnswer:
+    """An empty ranking must say what was compared, not go blank.
+
+    "No lead" and "four records were compared and none reached the bar" are
+    different findings. Only the second tells an officer whether to widen the
+    search or trust the result.
+    """
+
+    def test_records_below_the_floor_stay_reachable(self, db, monkeypatch):
+        """Raise the floor above everything and the run must still report what it compared."""
+        from app.config import settings
+        from app.core import pipeline
+
+        rows = TestTheSearchDirection._pair(db)
+        monkeypatch.setattr(settings, "min_confidence_returned", 0.999)
+
+        out = pipeline.run_match(db, rows["DIR-MISSING-A"])
+
+        assert out["candidates"] == [], "nothing should clear a 99.9% floor"
+        assert out["withheld"], "the compared records vanished instead of being withheld"
+        assert out["confidence_floor"] == 0.999
+        for c in out["withheld"]:
+            assert c["confidence"] < 0.999
+            assert c["case"].case_type == "unidentified"
+
+    def test_the_two_sets_are_split_exactly_on_the_floor(self, db):
+        from app.core import pipeline
+
+        rows = TestTheSearchDirection._pair(db)
+        out = pipeline.run_match(db, rows["DIR-UNID-A"])
+        floor = out["confidence_floor"]
+
+        assert all(c["confidence"] >= floor for c in out["candidates"])
+        assert all(c["confidence"] < floor for c in out["withheld"])
+
+    def test_withheld_records_carry_no_evidence_narrative(self, db, monkeypatch):
+        """They are shown as compared-and-rejected, not as leads worth reading."""
+        from app.config import settings
+        from app.core import pipeline
+
+        rows = TestTheSearchDirection._pair(db)
+        monkeypatch.setattr(settings, "min_confidence_returned", 0.999)
+
+        out = pipeline.run_match(db, rows["DIR-MISSING-A"])
+        assert all(c["evidence"] == [] for c in out["withheld"])

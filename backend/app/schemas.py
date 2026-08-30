@@ -248,6 +248,12 @@ class MatchRunOut(BaseModel):
     stages: list[dict]
     backends: dict[str, Any]
     candidates: list[CandidateOut]
+    # Records that were scored but did not reach the reporting floor. They stay
+    # reachable because "no lead" and "these were compared and none reached the
+    # bar" are different findings, and only the second tells an officer whether
+    # to widen the search or trust the empty result.
+    withheld: list[CandidateOut] = Field(default_factory=list)
+    confidence_floor: float | None = None
     adaptive_question: dict | None = None
     # Whether the confidence is concentrated on a leader or spread across the
     # field. The second case is not a weaker version of the first — it means the

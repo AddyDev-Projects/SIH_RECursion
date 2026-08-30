@@ -40,6 +40,18 @@ def _serialise(run: MatchRun, case: Case, result: dict, question: dict | None,
         created_at=run.created_at,
         adaptive_question=question,
         distribution=adaptive.classify_distribution(candidates),
+        confidence_floor=result.get("confidence_floor"),
+        withheld=[
+            CandidateOut(
+                rank=c["rank"],
+                case=CaseSummary.of(c["case"]),
+                confidence=round(c["confidence"], 4),
+                coverage=round(c["coverage"], 4),
+                scores=c["scores"], sources=c["sources"], detail=c["detail"],
+                evidence=c["evidence"], concerns=c["concerns"],
+            )
+            for c in result.get("withheld", [])
+        ],
         candidates=[
             CandidateOut(
                 rank=c["rank"],

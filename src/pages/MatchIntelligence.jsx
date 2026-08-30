@@ -5,7 +5,8 @@ import {
 } from 'lucide-react';
 import { PIPELINE, FUNNEL, CANDIDATES, CASES } from '../data/sample';
 import { useBackend } from '../api/BackendContext';
-import { runMatch, adaptCandidate } from '../api/client';
+import { useApiData } from '../api/useApiData';
+import { runMatch, listCases, adaptCandidate } from '../api/client';
 import Portrait from '../components/Portrait';
 import Method from './Method';
 import {
@@ -27,8 +28,25 @@ const formatDuration = (ms) =>
 
 export default function MatchIntelligence({ go, params }) {
   const { online } = useBackend();
-  const subjectId = params?.id || CASES[0].id;
-  const sampleSubject = CASES.find((c) => c.id === subjectId) || CASES[0];
+
+  // Every subject offered here is a record that exists in the database. The
+  // page used to default to a case number lifted from the sample fixtures,
+  // which meant arriving from the nav rather than from a case card ran the
+  // pipeline against a demo record — or, if that number was absent, failed and
+  // fell back to fixtures. Either way the officer was shown a search that had
+  // nothing to do with their data.
+  const roster = useApiData((signal) => listCases({ limit: 200 }, signal), [], []);
+  const subjects = roster.live ? roster.data : [];
+
+  const [chosen, setChosen] = useState(params?.id || null);
+  const subjectId = chosen
+    ?? (subjects[0]?.case_number)
+    ?? (online ? null : CASES[0].id);
+
+  const subject = subjects.find((c) => c.case_number === subjectId) || null;
+  // Missing persons are searched against unidentified records and the reverse.
+  const searchingFor = subject?.case_type === 'unidentified' ? 'missing' : 'unidentified';
+  const opposite = subjects.filter((c) => c.case_type === searchingFor).length;
 
   const [tab, setTab] = useState('ranking');
   const [stage, setStage] = useState(-1);
@@ -54,24 +72,31 @@ export default function MatchIntelligence({ go, params }) {
 
   const run = useCallback(async () => {
     setError(null);
-    setRunning(true);
+    setResult(null);
     setStage(-1);
     clearTimers();
 
+    // Offline, the standalone build replays the documented pipeline so the
+    // screen is not simply blank. Online, nothing is replayed — a real run or
+    // an honest failure, never fixtures dressed as results.
     if (!online) {
-      setResult(null);
+      setRunning(true);
       replay(PIPELINE);
       return;
     }
+    if (!subjectId) return;
 
+    setRunning(true);
     try {
       const body = await runMatch(subjectId);
       setResult(body);
       replay(body.stages);
     } catch (err) {
-      setError(err.message || 'The matching service did not respond.');
-      setResult(null);
-      replay(PIPELINE);
+      setError(err.status === 404
+        ? `No case ${subjectId} exists in the database. Pick a record from the list above.`
+        : err.message || 'The matching service did not respond.');
+      setRunning(false);
+      setStage(-1);
     }
   }, [online, subjectId, replay]);
 
@@ -80,6 +105,8 @@ export default function MatchIntelligence({ go, params }) {
     return () => { clearTimeout(t); clearTimers(); };
   }, [run]);
 
+  // Online, the pipeline shown is the one that ran. The sample stage list is
+  // used only as the offline storyboard.
   const stages = result?.stages ?? PIPELINE.map((p) => ({ ...p, duration_ms: p.ms }));
   const done = stage >= stages.length;
 
@@ -88,9 +115,13 @@ export default function MatchIntelligence({ go, params }) {
         n: s.remaining, label: s.label, stage: s.stage === 'corpus' ? 'Corpus' : 'Hard search',
         predicate: s.predicate,
       }))
-    : FUNNEL;
+    : (online ? [] : FUNNEL);
 
-  const candidates = result ? result.candidates.map(adaptCandidate) : CANDIDATES;
+  const candidates = result
+    ? result.candidates.map(adaptCandidate)
+    : (online ? [] : CANDIDATES);
+  const withheld = result ? (result.withheld ?? []).map(adaptCandidate) : [];
+
   const funnelDepth = stage <= 0 ? 0
     : Math.min(funnelRows.length, Math.round((stage / stages.length) * funnelRows.length) + 1);
 
@@ -105,16 +136,79 @@ export default function MatchIntelligence({ go, params }) {
           <h1 className="page-title mt-8">AI Candidate Ranking</h1>
           <p className="page-sub">Potential matches ranked using multiple evidence sources.</p>
         </div>
-        <div className="row gap-10 wrap">
-          <div className="panel flat row gap-10" style={{ padding: '8px 13px' }}>
-            <span className="label" style={{ fontSize: 9 }}>SUBJECT</span>
-            <span className="mono" style={{ fontSize: 12, color: 'var(--cyan)' }}>{subjectId}</span>
+        <div className="row gap-10 wrap" style={{ alignItems: 'flex-end' }}>
+          <div className="field" style={{ minWidth: 260 }}>
+            <span className="label">Subject record</span>
+            {subjects.length ? (
+              <select className="select mono" style={{ fontSize: 12 }}
+                      value={subjectId ?? ''}
+                      onChange={(e) => setChosen(e.target.value)}>
+                {['missing', 'unidentified'].map((group) => {
+                  const rows = subjects.filter((c) => c.case_type === group);
+                  if (!rows.length) return null;
+                  return (
+                    <optgroup key={group}
+                              label={group === 'missing' ? 'Missing persons' : 'Unidentified persons'}>
+                      {rows.map((c) => (
+                        <option key={c.id} value={c.case_number}>
+                          {c.case_number}{c.name ? ` · ${c.name}` : ''}
+                          {c.location_text ? ` · ${c.location_text}` : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  );
+                })}
+              </select>
+            ) : (
+              <div className="panel flat row gap-10" style={{ padding: '8px 13px' }}>
+                <span className="mono" style={{ fontSize: 12, color: 'var(--cyan)' }}>
+                  {subjectId ?? '—'}
+                </span>
+              </div>
+            )}
           </div>
-          <button className="btn" onClick={run} disabled={running}>
-            {running ? <><Loader2 size={14} className="spin" /> Running</> : <><RotateCcw size={14} strokeWidth={2.1} /> Re-run</>}
+          <button className="btn" onClick={run} disabled={running || (online && !subjectId)}>
+            {running ? <><Loader2 size={14} className="spin" /> Running</> : <><RotateCcw size={14} strokeWidth={2.1} /> Run match</>}
           </button>
         </div>
       </div>
+
+      {online && subject && (
+        <div className="row gap-10 wrap" style={{
+          padding: '10px 14px', borderRadius: 10, alignItems: 'center',
+          border: '1px solid var(--line)', background: 'var(--panel-2, rgba(126,165,224,.04))',
+          fontSize: 12.5, color: 'var(--text-2)',
+        }}>
+          <Badge tone={subject.case_type === 'missing' ? 'cyan' : 'violet'}>
+            {subject.case_type === 'missing' ? 'MISSING PERSON' : 'UNIDENTIFIED PERSON'}
+          </Badge>
+          <span>searched against</span>
+          <Badge tone={searchingFor === 'missing' ? 'cyan' : 'violet'}>
+            {opposite.toLocaleString('en-IN')} {searchingFor === 'missing' ? 'MISSING' : 'UNIDENTIFIED'} RECORD{opposite === 1 ? '' : 'S'}
+          </Badge>
+          <span style={{ color: 'var(--dim)' }}>
+            A record is only ever compared with the opposite type — the point is to
+            connect a missing-person report to an unidentified person, not to two
+            other reports.
+          </span>
+        </div>
+      )}
+
+      {online && subject && opposite === 0 && (
+        <div className="row gap-10" style={{
+          padding: '11px 14px', borderRadius: 10,
+          border: '1px solid rgba(255,177,86,.26)', background: 'rgba(255,177,86,.06)',
+        }}>
+          <TriangleAlert size={15} strokeWidth={2} color="#ffb156" style={{ flexShrink: 0 }} />
+          <span style={{ fontSize: 12.5, color: 'var(--text-2)' }}>
+            <strong>Nothing to search against.</strong> The database holds no{' '}
+            {searchingFor === 'missing' ? 'missing-person' : 'unidentified-person'} records,
+            so this run can only come back empty. Add one from the New case screen, or seed
+            the demonstration corpus with{' '}
+            <span className="mono" style={{ fontSize: 11.5 }}>python -m app.seed --records 1500 --reset</span>.
+          </span>
+        </div>
+      )}
 
       {!online && (
         <div className="row gap-10" style={{
@@ -261,7 +355,9 @@ export default function MatchIntelligence({ go, params }) {
                 <span style={{ width: 2, alignSelf: 'stretch', background: 'var(--line-2)', borderRadius: 2, flexShrink: 0 }} />
                 {result
                   ? `Facial comparison ran on ${funnelRows[funnelRows.length - 1]?.n ?? 0} records instead of ${(funnelRows[0]?.n ?? 0).toLocaleString('en-IN')}, with no candidate eliminated on a missing field.`
-                  : 'Facial comparison ran on 37 records instead of 12,482 — a 99.7% reduction in the most expensive stage, with no candidate eliminated on a missing field.'}
+                  : online
+                    ? 'The funnel counts appear here once a run completes.'
+                    : 'Illustrative figures — the service is not reachable, so no reduction has been measured.'}
               </div>
 
               <div className="stack gap-12" style={{ paddingTop: 15, borderTop: '1px solid var(--line)' }}>
@@ -295,7 +391,14 @@ export default function MatchIntelligence({ go, params }) {
 
             <HumanLoopNotice />
 
-            {done ? (
+            {error ? (
+              <div className="panel panel-pad stack gap-8" style={{ padding: 32, textAlign: 'center' }}>
+                <span className="mono" style={{ fontSize: 10.5, letterSpacing: '.14em', color: '#ff8e9b' }}>
+                  RUN FAILED
+                </span>
+                <span style={{ fontSize: 13, color: 'var(--muted)' }}>{error}</span>
+              </div>
+            ) : done ? (
               candidates.length ? (
                 <div className="stack gap-12">
                   {candidates.map((c, i) => (
@@ -304,8 +407,22 @@ export default function MatchIntelligence({ go, params }) {
                   ))}
                 </div>
               ) : (
-                <div className="panel panel-pad" style={{ textAlign: 'center', padding: 40, color: 'var(--muted)' }}>
-                  No candidate cleared the reporting threshold for this record.
+                <div className="panel panel-pad stack gap-8" style={{ padding: 36, textAlign: 'center' }}>
+                  <span style={{ fontSize: 13, color: 'var(--muted)' }}>
+                    {opposite === 0
+                      ? `No ${searchingFor === 'missing' ? 'missing-person' : 'unidentified-person'} records exist to compare against.`
+                      : 'No candidate cleared the reporting threshold for this record.'}
+                  </span>
+                  {opposite > 0 && funnelRows.length > 0 && (
+                    <span style={{ fontSize: 12, color: 'var(--dim)', lineHeight: 1.6 }}>
+                      {(funnelRows[funnelRows.length - 1]?.n ?? 0).toLocaleString('en-IN')} record(s)
+                      survived the hard search and were scored; none reached the{' '}
+                      {result?.confidence_floor != null
+                        ? `${Math.round(result.confidence_floor * 100)}% reporting floor`
+                        : 'reporting floor'}. That is a result, not an error — the index
+                      simply holds nobody closely resembling this record.
+                    </span>
+                  )}
                 </div>
               )
             ) : (
@@ -316,6 +433,10 @@ export default function MatchIntelligence({ go, params }) {
                   RANKING CANDIDATES…
                 </div>
               </div>
+            )}
+
+            {done && withheld.length > 0 && (
+              <WithheldRecords rows={withheld} floor={result?.confidence_floor} />
             )}
           </div>
         </div>
@@ -429,6 +550,60 @@ function DistributionNotice({ d }) {
             : ` Top ${d.shortlist} shown; the rest remain searchable.`}
         </span>
       </div>
+    </div>
+  );
+}
+
+/** Records that were compared and did not reach the reporting floor.
+ *
+ *  Kept reachable deliberately. "No lead" and "eleven records were compared and
+ *  none reached the bar" are different findings, and only the second one tells
+ *  an officer whether to widen the search or trust the empty result. They are
+ *  presented as what they are — scored and rejected — with no evidence
+ *  narrative and no route into the comparison view, so they cannot be mistaken
+ *  for leads worth working.
+ */
+function WithheldRecords({ rows, floor }) {
+  const [open, setOpen] = useState(false);
+
+  return (
+    <div className="panel panel-pad stack gap-12">
+      <button className="row between gap-10" onClick={() => setOpen((v) => !v)}
+              style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', width: '100%' }}>
+        <span className="row gap-9">
+          <ChevronRight size={13} strokeWidth={2.4} color="var(--dim)"
+                        style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .18s' }} />
+          <span className="section-title" style={{ fontSize: 12 }}>
+            {rows.length} record{rows.length === 1 ? '' : 's'} scored below the reporting floor
+          </span>
+        </span>
+        <Badge tone="gray">{floor != null ? `< ${Math.round(floor * 100)}%` : 'BELOW THRESHOLD'}</Badge>
+      </button>
+
+      {open && (
+        <div className="stack gap-8" style={{ paddingTop: 4 }}>
+          <p style={{ fontSize: 12, color: 'var(--dim)', lineHeight: 1.6, margin: 0 }}>
+            These were compared in full and did not reach the bar. They are shown so the
+            absence of a lead is legible rather than silent — not as candidates.
+          </p>
+          {rows.map((c) => (
+            <div key={c.id} className="row between wrap gap-10" style={{
+              padding: '9px 12px', borderRadius: 9,
+              border: '1px solid var(--line)', opacity: 0.72,
+            }}>
+              <span className="row gap-10 wrap">
+                <span className="mono" style={{ fontSize: 11.5, color: 'var(--dim)' }}>{c.id}</span>
+                <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                  {c.name || 'Name not recorded'} · {c.ageText} · {c.location}
+                </span>
+              </span>
+              <span className="mono" style={{ fontSize: 11.5, color: 'var(--faint)' }}>
+                {c.confidence}%
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -51,6 +51,9 @@ DEMOGRAPHIC_ELIMINATION = -0.55
 # Small on purpose: names corroborate, they do not identify.
 NAME_BONUS_WEIGHT = 0.12
 
+# How many below-threshold records stay reachable after a run.
+WITHHELD_LIMIT = 10
+
 # An age recorded as a *range* is an estimate — someone looked at a person and
 # guessed. Published work on apparent-age estimation puts human error around
 # ±4 years for adults even for trained observers, so a recorded 19–24 is really
@@ -432,14 +435,26 @@ def run_match(db: Session, probe: Case, *, limit: int | None = None) -> dict:
             results.append({"row": r, "fused": fused, "weights": weights})
 
         results.sort(key=lambda x: x["fused"].confidence, reverse=True)
-        results = [x for x in results if x["fused"].confidence >= settings.min_confidence_returned][:limit]
+
+        floor = settings.min_confidence_returned
+        reportable = [x for x in results if x["fused"].confidence >= floor]
+        # Everything else was still scored, and stays reachable. A run that
+        # returns nothing is the case an officer most needs to interrogate —
+        # "no lead" and "four records were compared and none reached the bar"
+        # are different findings, and only the second one tells them whether to
+        # widen the search or trust the result.
+        withheld = [x for x in results if x["fused"].confidence < floor][:WITHHELD_LIMIT]
+
+        results = reportable[:limit]
         rank.remaining = len(results)
-        rank.detail = "Weighted evidence fusion, shrunk toward neutral by evidence coverage."
+        rank.detail = (
+            f"Weighted evidence fusion, shrunk toward neutral by evidence coverage. "
+            f"{len(withheld)} further record(s) scored below the {floor:.0%} reporting floor."
+        )
     stages.append(rank)
 
     # --- assemble ----------------------------------------------------------
-    candidates_out = []
-    for position, item in enumerate(results, start=1):
+    def assemble(item: dict, position: int, *, narrate: bool) -> dict:
         r, fused = item["row"], item["fused"]
         scores_pct = {
             "face": r["scores"].get("face"),
@@ -449,8 +464,14 @@ def run_match(db: Session, probe: Case, *, limit: int | None = None) -> dict:
             "location": r["scores"].get("location"),
             "quality": r["detail"].get("quality_limit"),
         }
-        evidence, concerns = _build_narrative(probe, r["case"], scores_pct, r["detail"])
-        candidates_out.append({
+        # Narratives are skipped for withheld records: they exist so an officer
+        # can see what was compared, and generating prose for every rejected
+        # record would spend a model call per row to explain a non-result.
+        evidence, concerns = (
+            _build_narrative(probe, r["case"], scores_pct, r["detail"])
+            if narrate else ([], [])
+        )
+        return {
             "rank": position,
             "case": r["case"],
             "confidence": fused.confidence,
@@ -460,12 +481,19 @@ def run_match(db: Session, probe: Case, *, limit: int | None = None) -> dict:
             "detail": r["detail"],
             "evidence": evidence,
             "concerns": concerns,
-        })
+        }
+
+    candidates_out = [assemble(item, i, narrate=True)
+                      for i, item in enumerate(results, start=1)]
+    withheld_out = [assemble(item, len(candidates_out) + i, narrate=False)
+                    for i, item in enumerate(withheld, start=1)]
 
     return {
         "corpus_size": corpus_size,
         "stages": [s.as_dict() for s in stages],
         "candidates": candidates_out,
+        "withheld": withheld_out,
+        "confidence_floor": settings.min_confidence_returned,
         "duration_ms": (time.perf_counter() - started) * 1000.0,
         "backends": {
             "face": face_service.backend_name(),
