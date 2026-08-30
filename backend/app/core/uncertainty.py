@@ -105,34 +105,90 @@ def overlaps(a: Interval, b: Interval) -> bool:
     return a.lo <= b.hi and b.lo <= a.hi
 
 
-def compare(a: Interval, b: Interval, *, decay: float) -> float | None:
-    """Score how compatible two intervals are, in [0, 1], or None if unknown.
+# A containment relationship scores at least this. See ``compare``.
+SUBSET_FLOOR = 0.80
 
-    Overlapping intervals score by Intersection over Union, so a tight interval
-    agreeing with another tight interval beats two vague ones that merely
-    overlap — the score reflects how much the pair actually constrains things.
 
-    Disjoint intervals do not score zero. They decay exponentially with the gap
-    between them, scaled by ``decay`` (the distance at which the score falls to
-    1/e). A 23–27 report against a 28–30 candidate is weak evidence, not proof
-    of a different person: estimates are wrong by a year all the time.
+def compare(
+    a: Interval,
+    b: Interval,
+    *,
+    decay: float,
+    neutral_gap: float = 0.0,
+    subset_floor: float = SUBSET_FLOOR,
+) -> float | None:
+    """Score how compatible two intervals are, in **[-1, 1]**, or None if unknown.
+
+    The scale is signed, and the sign is the point:
+
+        +1   the intervals agree as strongly as intervals can
+         0   neither support nor contradiction — learned nothing here
+        -1   the intervals are far enough apart to be evidence *against*
+
+    ``None`` still means "not recorded", which is different again: fusion drops
+    it and reports lower coverage, rather than counting it as a zero.
+
+    Four cases, in the order they are tested:
+
+    **One interval contains the other** — scores ``subset_floor`` and above. An
+    exact age of 25 against a candidate recorded as 23–27 is *consistent*: there
+    is no contradiction anywhere in the pair. Intersection over Union rates that
+    at 0.25, which is badly wrong — it penalises a record for the width of the
+    interval the *other* party chose, so precise reporting is punished by
+    whichever record happens to be vaguer. Containment therefore earns a solid
+    positive, rising toward 1.0 as the two widths converge.
+
+    **Partial overlap** — Intersection over Union. Two intervals that genuinely
+    constrain each other score higher than two vague ones that happen to touch.
+
+    **Disjoint by less than ``neutral_gap``** — exactly zero. Estimates are
+    wrong by a year all the time; a near miss is not evidence of anything, in
+    either direction, and pretending otherwise manufactures signal.
+
+    **Disjoint by more** — negative, proportional to the excess gap and reaching
+    -1 at ``decay`` beyond the neutral band. This is the only place the matcher
+    produces evidence against a candidate from an interval, and it is
+    deliberately gradual: a hard cut here is how a real match gets discarded
+    because somebody guessed an age badly.
     """
     if not a.known or not b.known:
         return None
 
     inter = min(a.hi, b.hi) - max(a.lo, b.lo)
+
     if inter >= 0:
+        span_a, span_b = a.width, b.width
         union = max(a.hi, b.hi) - min(a.lo, b.lo)
+
+        contained = (a.lo >= b.lo and a.hi <= b.hi) or (b.lo >= a.lo and b.hi <= a.hi)
+        if contained:
+            # Reward agreement, then reward precision on top: identical
+            # intervals reach 1.0, a point inside a wide band sits at the floor.
+            narrow, wide = min(span_a, span_b), max(span_a, span_b)
+            tightness = (narrow + 1e-9) / (wide + 1e-9)
+            return float(subset_floor + (1.0 - subset_floor) * tightness)
+
         if union <= 0:                       # two identical point values
             return 1.0
-        return max(0.0, min(1.0, inter / union))
+        return float(max(0.0, min(1.0, inter / union)))
 
     gap = -inter
-    return float(math.exp(-gap / max(decay, 1e-6)))
+    if gap <= neutral_gap:
+        return 0.0
+
+    excess = gap - neutral_gap
+    return float(-min(1.0, excess / max(decay, 1e-6)))
 
 
 def compare_categorical(a: str | None, b: str | None, *, mismatch: float = 0.0) -> float | None:
-    """Categorical agreement. None on either side means no evidence."""
+    """Categorical agreement on the same signed scale. None means no evidence.
+
+    ``mismatch`` is what disagreement is worth, and it belongs to the caller
+    because it varies enormously by attribute. Blood type does not change, so a
+    recorded disagreement is real evidence against. Build is a subjective word
+    chosen by two different observers years apart, so a disagreement is close to
+    worthless and should sit near zero rather than punish a candidate.
+    """
     if a is None or b is None:
         return None
     if not str(a).strip() or not str(b).strip():

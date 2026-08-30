@@ -249,6 +249,10 @@ class MatchRunOut(BaseModel):
     backends: dict[str, Any]
     candidates: list[CandidateOut]
     adaptive_question: dict | None = None
+    # Whether the confidence is concentrated on a leader or spread across the
+    # field. The second case is not a weaker version of the first — it means the
+    # records do not separate these candidates and an observation is needed.
+    distribution: dict | None = None
     created_at: datetime
 
 

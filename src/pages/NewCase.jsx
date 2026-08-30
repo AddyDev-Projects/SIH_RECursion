@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { useBackend } from '../api/BackendContext';
 import { createCase, extractMark, uploadImage } from '../api/client';
-import UncertainField, { UncertainValue } from '../components/UncertainField';
+import UncertainField, { UncertainValue, NO_RANGE } from '../components/UncertainField';
 import Portrait from '../components/Portrait';
 import { Badge, HumanLoopNotice, Field, Reveal } from '../components/ui';
 
@@ -259,12 +259,15 @@ function StepIdentity({ f, set }) {
                  onChange={(e) => set('caseNumber', e.target.value)} />
         </Field>
         <UncertainField label="Name" value={f.name} onChange={(v) => set('name', v)}
+                        modes={NO_RANGE}
                         placeholder="Full name as reported"
-                        hint="For unidentified person cases this is normally recorded as unknown." />
+                        hint="A name that agrees adds a small amount of support. A name that disagrees has no effect at all — aliases, transliterations and spelling errors must never eliminate a candidate. Normally unknown on an unidentified-person record." />
         <UncertainField label="Age" value={f.age} onChange={(v) => set('age', v)} unit="yrs" min="23" max="27"
-                        hint="A range is preferred when the reporting party is estimating. Overlapping intervals score partially rather than pass/fail." />
+                        hint="A range is preferred when the reporting party is estimating. Intervals are compared by overlap and projected forward to today, so an age recorded years ago still compares correctly." />
         <UncertainField label="Sex / Gender" value={f.sex} onChange={(v) => set('sex', v)}
-                        options={['Female', 'Male', 'Other', 'Not recorded']} />
+                        modes={NO_RANGE}
+                        options={['Female', 'Male']}
+                        hint="Used in the hard search: a recorded disagreement eliminates a candidate outright, so leave it Unknown rather than guessing." />
       </div>
       <NoteBar text="Name and age are used only for hard-search reduction and demographic evidence. Neither is treated as proof of identity." />
     </div>
@@ -278,12 +281,15 @@ function StepPhysical({ f, set }) {
       <span className="section-title">Physical profile</span>
       <div className="form-grid">
         <UncertainField label="Height" value={f.height} onChange={(v) => set('height', v)} unit="cm" min="158" max="164"
-                        hint="Height is a dynamic attribute: for long-duration cases involving minors its weight decays as elapsed time grows." />
+                        hint="For a child, height is projected forward using national growth medians before it is compared, then widened and down-weighted because individual children vary widely around a median." />
         <UncertainField label="Build / body type" value={f.build} onChange={(v) => set('build', v)}
-                        options={['Slight', 'Slim', 'Medium', 'Athletic', 'Heavy']} />
+                        modes={NO_RANGE}
+                        options={['Slight', 'Slim', 'Medium', 'Athletic', 'Heavy']}
+                        hint="One observer's adjective against another's. Agreement counts for a little; disagreement counts for nothing, and the weight decays as time passes." />
         <UncertainField label="Blood type" value={f.bloodType} onChange={(v) => set('bloodType', v)}
+                        modes={NO_RANGE}
                         options={['A+', 'A−', 'B+', 'B−', 'AB+', 'AB−', 'O+', 'O−']}
-                        hint="Frequently unknown at intake. An unknown value is neutral and never eliminates a candidate." />
+                        hint="Frequently unknown at intake, and unknown is neutral. Recorded on both records it is decisive: blood type does not change, so a disagreement eliminates." />
         <Field label="General physical appearance">
           <textarea className="textarea" style={{ minHeight: 72 }} value={f.appearance}
                     onChange={(e) => set('appearance', e.target.value)}
@@ -303,8 +309,9 @@ function StepLastKnown({ f, set }) {
         <Field label="Date last seen"><input className="input" type="date" value={f.dateLastSeen} onChange={(e) => set('dateLastSeen', e.target.value)} /></Field>
         <Field label="Time last seen"><input className="input" type="time" value={f.timeLastSeen} onChange={(e) => set('timeLastSeen', e.target.value)} /></Field>
         <UncertainField label="Last known location" value={f.location} onChange={(v) => set('location', v)}
+                        modes={NO_RANGE}
                         placeholder="City, district, state"
-                        hint="Location feeds the geospatial compatibility score. Distance is weighed against elapsed time, not treated as a hard boundary." />
+                        hint="Location feeds the geospatial compatibility score. Distance is weighed against elapsed time, not treated as a hard boundary. Uncertainty about where belongs in the coordinates and the circumstances, not in a range of place names." />
         <Field label="Address / landmark">
           <input className="input" value={f.address} onChange={(e) => set('address', e.target.value)}
                  placeholder="Street, locality or nearest landmark" />

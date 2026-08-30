@@ -21,9 +21,9 @@ from datetime import date, datetime
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.core import geo, hard_search, semantic, temporal
+from app.core import geo, hard_search, names, semantic, temporal
 from app.core.arcface import cosine_similarity, similarity_to_score
-from app.core.fusion import SourceScore, apply_quality_cap, effective_weights, fuse
+from app.core.fusion import Bonus, SourceScore, apply_quality_cap, effective_weights, fuse
 from app.core.uncertainty import Interval, Mode, compare, compare_categorical, overlaps
 from app.db.models import Case
 from app.services import face as face_service
@@ -31,11 +31,25 @@ from app.services import gemini
 
 log = logging.getLogger(__name__)
 
-# Gap at which a disjoint pair of intervals decays to 1/e. These are tuned so a
-# near-miss keeps meaningful credit while a real separation loses it: with a
-# 2.5-year scale, projected ages 3 years apart score 0.30 and 6 years apart 0.09.
-AGE_DECAY_YEARS = 2.5
-HEIGHT_DECAY_CM = 7.0
+# Disjoint intervals: how far apart before the score reaches its full negative.
+# A gap inside the neutral band scores exactly zero — an estimate wrong by a
+# year is not evidence of anything — and beyond it the penalty ramps linearly.
+# With a 1-year neutral band and a 4-year scale, projected ages 2 years apart
+# score -0.25 and 5 years apart -1.00.
+AGE_NEUTRAL_GAP_YEARS = 1.0
+AGE_DECAY_YEARS = 4.0
+HEIGHT_NEUTRAL_GAP_CM = 2.0
+HEIGHT_DECAY_CM = 14.0
+
+# A candidate is dropped at the attribute stage only on strong contradiction.
+# The stated design ranks rather than eliminates, so a mild penalty must lower a
+# candidate's position and leave it visible; only a demographic profile that
+# actively conflicts is worth the cost of removing.
+DEMOGRAPHIC_ELIMINATION = -0.55
+
+# A name that agrees may close at most this much of the remaining headroom.
+# Small on purpose: names corroborate, they do not identify.
+NAME_BONUS_WEIGHT = 0.12
 
 # An age recorded as a *range* is an estimate — someone looked at a person and
 # guessed. Published work on apparent-age estimation puts human error around
@@ -104,6 +118,19 @@ def _best_face(case: Case):
     return max(usable, key=lambda i: (i.quality_score or 0.0))
 
 
+def _projected_height(case: Case, target: date) -> tuple[Interval, float]:
+    """Height carried forward, using growth medians when the subject was a child."""
+    height = _height_interval(case)
+    age = _age_interval(case)
+    elapsed = temporal.years_between(case.age_observed_on, target)
+    return temporal.project_height(
+        height,
+        age.midpoint if age.known else None,
+        max(0.0, elapsed),
+        case.sex,
+    )
+
+
 def _demographic_score(probe: Case, cand: Case, target: date) -> tuple[float | None, dict]:
     """Age, height, build and blood type, all interval- and unknown-aware."""
     probe_age = temporal.project_age(_age_interval(probe), probe.age_observed_on, target)
@@ -125,27 +152,42 @@ def _demographic_score(probe: Case, cand: Case, target: date) -> tuple[float | N
         "age_intervals_overlap": bool(overlaps(probe_cmp, cand_cmp)),
     }
 
-    age = compare(probe_cmp, cand_cmp, decay=AGE_DECAY_YEARS)
+    age = compare(probe_cmp, cand_cmp,
+                  decay=AGE_DECAY_YEARS, neutral_gap=AGE_NEUTRAL_GAP_YEARS)
     detail["age"] = age
     if age is not None:
         parts.append((age, 0.45))
 
-    probe_h, cand_h = _height_interval(probe), _height_interval(cand)
+    # Height is projected through the growth medians before comparison, so a
+    # child's recorded height is not held against them years later.
+    probe_h, probe_growth = _projected_height(probe, target)
+    cand_h, cand_growth = _projected_height(cand, target)
+    detail["probe_height_compared"] = str(probe_h)
+    detail["candidate_height_compared"] = str(cand_h)
+    if probe_growth or cand_growth:
+        detail["height_growth_applied_cm"] = {
+            "probe": round(probe_growth, 1), "candidate": round(cand_growth, 1),
+        }
+
     height = compare(
-        _with_estimate_tolerance(probe_h, probe_h, HEIGHT_ESTIMATE_TOLERANCE_CM),
-        _with_estimate_tolerance(cand_h, cand_h, HEIGHT_ESTIMATE_TOLERANCE_CM),
-        decay=HEIGHT_DECAY_CM,
+        _with_estimate_tolerance(probe_h, _height_interval(probe), HEIGHT_ESTIMATE_TOLERANCE_CM),
+        _with_estimate_tolerance(cand_h, _height_interval(cand), HEIGHT_ESTIMATE_TOLERANCE_CM),
+        decay=HEIGHT_DECAY_CM, neutral_gap=HEIGHT_NEUTRAL_GAP_CM,
     )
     detail["height"] = height
     if height is not None:
         parts.append((height, 0.25))
 
-    build = compare_categorical(probe.build, cand.build, mismatch=0.35)
+    # Build is one observer's adjective against another's, years apart. Agreement
+    # is worth something; disagreement is worth nothing rather than a penalty.
+    build = compare_categorical(probe.build, cand.build, mismatch=0.0)
     detail["build"] = build
     if build is not None:
         parts.append((build, 0.15))
 
-    blood = compare_categorical(probe.blood_type, cand.blood_type, mismatch=0.05)
+    # Blood type does not change, so a recorded disagreement is real evidence
+    # against — the one demographic field where a mismatch means what it says.
+    blood = compare_categorical(probe.blood_type, cand.blood_type, mismatch=-0.9)
     detail["blood_type"] = blood
     if blood is not None:
         parts.append((blood, 0.15))
@@ -289,11 +331,20 @@ def run_match(db: Session, probe: Case, *, limit: int | None = None) -> dict:
                 "detail": {"demographic": demo_detail, "distance_km": distance,
                            "elapsed_years": round(ctx.elapsed_years, 2)},
             })
-        # Only drop records that are affirmatively incompatible on demographics.
+        # Only drop records that affirmatively contradict on demographics. A
+        # mild negative lowers the ranking and stays visible; elimination is
+        # reserved for a profile that actively conflicts.
         before = len(rows)
-        rows = [r for r in rows if (r["scores"]["demographic"] is None or r["scores"]["demographic"] > 0.02)]
+        rows = [
+            r for r in rows
+            if r["scores"]["demographic"] is None
+            or r["scores"]["demographic"] > DEMOGRAPHIC_ELIMINATION
+        ]
         attr.remaining, attr.removed = len(rows), before - len(rows)
-        attr.detail = "Interval overlap with time-projected ages; unknown attributes stay neutral."
+        attr.detail = (
+            "Signed interval comparison on time-projected ages and growth-projected "
+            "heights; unknown attributes stay neutral, contradictions score negative."
+        )
     stages.append(attr)
 
     # --- 04 semantic comparison -------------------------------------------
@@ -360,13 +411,24 @@ def run_match(db: Session, probe: Case, *, limit: int | None = None) -> dict:
                 r["detail"].get("quality_limit", 1.0),
                 r["detail"].get("face_reliability", 1.0),
             )
+            # A name may only ever raise a score. A disagreement returns None
+            # and is indistinguishable from an unrecorded name, so aliases,
+            # transliterations and typing errors cannot eliminate a candidate.
+            name_agreement = names.similarity(probe.name, r["case"].name)
+            r["detail"]["name_agreement"] = name_agreement
+            bonuses = [] if name_agreement is None else [Bonus(
+                "name", name_agreement, NAME_BONUS_WEIGHT,
+                note="Names agree; corroborating only — a disagreement would have no effect.",
+            )]
+
             fused = fuse([
                 SourceScore("face", r["scores"].get("face"), weights["face"]),
                 SourceScore("marks", r["scores"].get("marks"), weights["marks"]),
                 SourceScore("demographic", r["scores"].get("demographic"), weights["demographic"]),
                 SourceScore("time", r["scores"].get("time"), weights["time"]),
                 SourceScore("location", r["scores"].get("location"), weights["location"]),
-            ])
+            ], bonuses)
+            r["detail"]["bonuses"] = fused.bonuses
             results.append({"row": r, "fused": fused, "weights": weights})
 
         results.sort(key=lambda x: x["fused"].confidence, reverse=True)

@@ -138,6 +138,14 @@ python scripts/reembed_marks.py
 | 06 | Quality adjustment | Image quality caps facial evidence |
 | 07 | Confidence ranking | Weighted fusion, shrunk by evidence coverage |
 
+The run then reports the **shape of the result**, because the two outcomes mean
+different things. A *concentrated* distribution — a leader standing clear of the
+field — is a shortlist worth working. A *distributed* one means the records on
+file genuinely do not separate these candidates, so the top position is not a
+finding, and a targeted question is generated instead. An officer shown five
+candidates within two points of each other should be told that, not left to read
+a ranking as a conclusion.
+
 Stage timings in the response are measured and funnel counts are the real
 surviving set sizes. Nothing is scripted.
 
@@ -159,6 +167,58 @@ rests on, and `tests/test_uncertainty.py` pins it down.
 
 To stop a thin record winning on one lucky attribute, the weighted mean is
 shrunk toward neutral in proportion to missing coverage.
+
+Scores are **signed**: `+1` is agreement, `0` is neutral, `-1` is evidence
+against, and `None` is still "not recorded". Interval comparison has four cases:
+
+| Relationship | Score |
+|---|---|
+| One interval contains the other | 0.80 → 1.00, rising as the widths converge |
+| Partial overlap | Intersection over Union |
+| Disjoint by less than the neutral gap | exactly 0 |
+| Disjoint by more | negative, proportional to the excess, saturating at −1 |
+
+The first row is the one that matters most and the easiest to get wrong. An
+exact age of 25 against a candidate recorded as 23–27 is *consistent* — there is
+no contradiction anywhere in the pair — but Intersection over Union rates it
+0.25, penalising a record for the width of the interval the other party chose.
+Under plain IoU, reporting precisely is punished by whoever was vaguer.
+
+A near miss scores zero rather than a small positive: estimates are wrong by a
+year all the time, and crediting that manufactures signal that is not there.
+
+### 1a. Some fields may only ever help
+
+A name that agrees is corroboration. A name that disagrees is far more likely to
+be an alias, a transliteration, a married name or a typing error than a
+different person — so it scores exactly the same as no name at all, and the
+matcher has no path by which a name removes a candidate. `tests/test_method_spec.py`
+measures that equality on a live pipeline run rather than asserting it.
+
+This is why name is a `Bonus` and not a `SourceScore`: an unidentified record
+rarely carries one, so an ordinary weighted source would be absent almost always
+and would quietly deflate coverage for every candidate. A bonus closes a
+fraction of the remaining headroom instead — it can strengthen a case that is
+already supported and cannot build one on its own.
+
+Build follows the same logic more weakly: it is one observer's adjective against
+another's, years apart, so agreement is worth a little and disagreement is worth
+nothing. Blood type is the opposite — it does not change, so a recorded
+disagreement is real evidence against.
+
+### 1b. Children are compared against who they would have become
+
+An age recorded in 2019 is projected forward. So is height: a nine-year-old
+reported at 132 cm is compared as roughly 156–181 cm seven years later, using
+the revised IAP 2015 growth medians for Indian children (WHO standards below age
+five). Compared literally, that child's record contradicts their own recovered
+record by 33 cm — a saturated penalty on exactly the case the system exists to
+solve.
+
+Because individual children vary widely around a population median, the
+projected interval is widened by a third of the gain applied and the attribute's
+weight decays faster for minors. A long projection is present as evidence and
+never decisive.
 
 ### 2. Facial evidence is weighted by how much it has earned
 
@@ -293,7 +353,8 @@ app/
     quality.py         noise-robust blur, exposure, resolution, visibility
     fusion.py          weighted fusion, coverage shrinkage, quality cap
     hard_search.py     indexed SQL reduction with funnel counts
-    adaptive.py        targeted questions, officer answer folding
+    names.py           asymmetric name agreement — may only ever raise a score
+    adaptive.py        targeted questions, officer answer folding, distribution shape
     pipeline.py        the seven stages
   services/
     face.py            InsightFace ArcFace + calibrated fallback

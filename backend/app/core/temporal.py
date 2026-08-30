@@ -95,6 +95,104 @@ def project_age(
     return age.shifted(elapsed).widened(drift)
 
 
+# ---------------------------------------------------------------------------
+# Stature references, for projecting a child's height across a long absence
+# ---------------------------------------------------------------------------
+# Median height in cm by age in years. 5–18 are the revised IAP 2015 charts for
+# Indian children; 0–5 are the WHO child growth standards, which the IAP charts
+# themselves defer to below 5. There is roughly a 1 cm seam at the join, which
+# is immaterial here because only *differences* are used and the result is
+# widened by several centimetres of uncertainty before it is compared.
+#
+# These are population medians, not predictions about a particular child. That
+# is exactly why the projected interval is widened and the attribute's weight
+# is reduced rather than trusted.
+_MEDIAN_HEIGHT_CM: dict[str, dict[float, float]] = {
+    "male": {
+        0: 49.9, 1: 75.7, 2: 87.1, 3: 96.1, 4: 103.3,
+        5: 108.9, 6: 114.8, 7: 120.7, 8: 126.4, 9: 131.8, 10: 137.2,
+        11: 142.7, 12: 148.4, 13: 154.3, 14: 159.9, 15: 164.5,
+        16: 168.1, 17: 171.0, 18: 173.6,
+    },
+    "female": {
+        0: 49.1, 1: 74.0, 2: 85.7, 3: 95.1, 4: 102.7,
+        5: 107.5, 6: 113.5, 7: 119.4, 8: 125.4, 9: 131.4, 10: 137.4,
+        11: 143.3, 12: 148.4, 13: 152.2, 14: 154.7, 15: 156.1,
+        16: 156.9, 17: 157.4, 18: 157.8,
+    },
+}
+
+# Growth is finished for practical purposes past this age.
+ADULT_HEIGHT_AGE = 18.0
+
+# Half the spread between the sexes, used when sex is not recorded.
+def _median_stature(age: float, sex: str | None) -> float:
+    """Median height at ``age``, linearly interpolated between whole years."""
+    age = max(0.0, min(ADULT_HEIGHT_AGE, age))
+    key = (sex or "").strip().lower()
+    if key in ("m", "male"):
+        table = _MEDIAN_HEIGHT_CM["male"]
+    elif key in ("f", "female"):
+        table = _MEDIAN_HEIGHT_CM["female"]
+    else:
+        # Sex unrecorded: average the two curves rather than guessing one.
+        male, female = _MEDIAN_HEIGHT_CM["male"], _MEDIAN_HEIGHT_CM["female"]
+        table = {k: (male[k] + female[k]) / 2.0 for k in male}
+
+    lower = int(math.floor(age))
+    upper = min(int(math.ceil(age)), int(ADULT_HEIGHT_AGE))
+    if lower == upper:
+        return table[lower]
+    fraction = age - lower
+    return table[lower] + (table[upper] - table[lower]) * fraction
+
+
+def expected_growth_cm(age_then: float | None, age_now: float | None, sex: str | None) -> float:
+    """Median centimetres gained between two ages. Zero for adults."""
+    if age_then is None or age_now is None or age_now <= age_then:
+        return 0.0
+    if age_then >= ADULT_HEIGHT_AGE:
+        return 0.0
+    return _median_stature(age_now, sex) - _median_stature(age_then, sex)
+
+
+def project_height(
+    height: Interval,
+    age_at_observation: float | None,
+    elapsed_years: float,
+    sex: str | None = None,
+) -> tuple[Interval, float]:
+    """Carry a child's height forward across an absence. Returns (interval, cm added).
+
+    A nine-year-old reported at 132 cm is not 132 cm seven years later, and
+    comparing the recorded figure against a sixteen-year-old's measurement makes
+    the correct match look like a contradiction — the single most damaging way
+    to lose a long-running child case.
+
+    So the median gain for that age band is added. The catch is that individual
+    children vary enormously around the median, so the interval is also widened
+    by a fraction of the growth applied: the further the projection reaches, the
+    less it is allowed to claim. Combined with the faster weight decay in
+    ``HALF_LIFE_YEARS``, a long projection contributes a wide, weakly-weighted
+    interval — present as evidence, but never decisive.
+    """
+    if not height.known or elapsed_years <= 0 or age_at_observation is None:
+        return height, 0.0
+    if age_at_observation >= ADULT_HEIGHT_AGE:
+        return height, 0.0
+
+    growth = expected_growth_cm(
+        age_at_observation, age_at_observation + elapsed_years, sex)
+    if growth <= 0:
+        return height, 0.0
+
+    # Individual variation around a population median runs to roughly a third
+    # of the gain over multi-year spans. Widening by that keeps the true value
+    # inside the interval far more often than a point projection would.
+    uncertainty = 0.35 * growth
+    return height.shifted(growth).widened(uncertainty), growth
+
+
 def decay_multiplier(attribute: str, elapsed_years: float, *, subject_was_minor: bool = False) -> float:
     """Weight multiplier in (0, 1] for ``attribute`` after ``elapsed_years``."""
     half_life = HALF_LIFE_YEARS.get(attribute)

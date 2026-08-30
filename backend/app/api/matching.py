@@ -39,6 +39,7 @@ def _serialise(run: MatchRun, case: Case, result: dict, question: dict | None,
         backends=result["backends"],
         created_at=run.created_at,
         adaptive_question=question,
+        distribution=adaptive.classify_distribution(candidates),
         candidates=[
             CandidateOut(
                 rank=c["rank"],

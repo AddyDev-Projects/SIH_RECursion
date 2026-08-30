@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   RotateCcw, Check, Loader2, ChevronRight, Sigma, TriangleAlert,
-  Layers, Filter, ScanFace, Gauge, ListOrdered, Database,
+  Layers, Filter, ScanFace, Gauge, ListOrdered, Database, CircleHelp,
 } from 'lucide-react';
 import { PIPELINE, FUNNEL, CANDIDATES, CASES } from '../data/sample';
 import { useBackend } from '../api/BackendContext';
@@ -95,6 +95,7 @@ export default function MatchIntelligence({ go, params }) {
     : Math.min(funnelRows.length, Math.round((stage / stages.length) * funnelRows.length) + 1);
 
   const backends = result?.backends;
+  const distribution = result?.distribution;
 
   return (
     <div className="stack gap-24">
@@ -147,6 +148,10 @@ export default function MatchIntelligence({ go, params }) {
           <ScanFace size={15} strokeWidth={2} color="#ffb156" style={{ flexShrink: 0 }} />
           <span style={{ fontSize: 12.5, color: 'var(--text-2)' }}>{backends.face_notice}</span>
         </div>
+      )}
+
+      {done && distribution && distribution.shape !== 'empty' && (
+        <DistributionNotice d={distribution} />
       )}
 
       <div className="tabs">
@@ -391,5 +396,39 @@ function CandidateRow({ c, go, delay, runId, question }) {
         <span className="mono" style={{ fontSize: 9, letterSpacing: '.14em', color: col }}>{confLabel(c.confidence)}</span>
       </div>
     </button>
+  );
+}
+
+/** Which of the two outcomes the run produced, in the officer's language.
+ *
+ *  A concentrated distribution means the ranking separated the candidates and
+ *  the shortlist is worth working. A distributed one means it did not — the
+ *  records on file genuinely do not tell these people apart, and reading the
+ *  top position as a finding would be a mistake. That distinction is the whole
+ *  reason the questionnaire exists, so it is stated rather than left implicit.
+ */
+function DistributionNotice({ d }) {
+  const spread = d.shape === 'distributed';
+  const colour = spread ? '#ffb156' : '#35dfa0';
+  const Icon = spread ? CircleHelp : Check;
+
+  return (
+    <div className="row gap-11" style={{
+      padding: '12px 15px', borderRadius: 11, alignItems: 'flex-start',
+      border: `1px solid ${colour}3d`, background: `${colour}0f`,
+    }}>
+      <Icon size={15} strokeWidth={2.2} color={colour} style={{ flexShrink: 0, marginTop: 1 }} />
+      <div className="stack gap-4">
+        <span className="mono" style={{ fontSize: 9.5, letterSpacing: '.14em', color: colour }}>
+          {spread ? 'DISTRIBUTED CONFIDENCE' : 'CONCENTRATED CONFIDENCE'}
+        </span>
+        <span style={{ fontSize: 12.5, color: 'var(--text-2)', lineHeight: 1.55 }}>
+          {d.note}
+          {spread
+            ? ' A targeted question is below; answering it re-ranks the field.'
+            : ` Top ${d.shortlist} shown; the rest remain searchable.`}
+        </span>
+      </div>
+    </div>
   );
 }

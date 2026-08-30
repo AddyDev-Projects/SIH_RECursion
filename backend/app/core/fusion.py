@@ -50,10 +50,33 @@ class SourceScore:
 
 
 @dataclass
+class Bonus:
+    """Evidence that may only ever *raise* a score.
+
+    Some fields corroborate when they agree and prove nothing when they do not.
+    A name is the standard case: agreement is real support, disagreement is far
+    more likely to be a spelling or an alias than a different person. Scoring
+    such a field as an ordinary source would make its absence — the normal state
+    for an unidentified record — reduce coverage and quietly penalise every
+    candidate, which inverts the intent.
+
+    So it is applied afterwards, against the remaining headroom, and it
+    saturates: it can strengthen a case that is already supported, and it cannot
+    manufacture one on its own.
+    """
+
+    name: str
+    strength: float          # 0..1, how strongly the field agreed
+    weight: float            # the most headroom this field may ever close
+    note: str | None = None
+
+
+@dataclass
 class FusionResult:
     confidence: float
     coverage: float
     sources: dict[str, dict] = field(default_factory=dict)
+    bonuses: dict[str, dict] = field(default_factory=dict)
 
     def as_percentages(self) -> dict[str, int]:
         return {
@@ -78,7 +101,7 @@ def apply_quality_cap(face_score: float | None, quality_a: float | None, quality
     return face_score * limiting, limiting
 
 
-def fuse(sources: list[SourceScore]) -> FusionResult:
+def fuse(sources: list[SourceScore], bonuses: list[Bonus] | None = None) -> FusionResult:
     total_weight = sum(s.weight for s in sources if s.weight > 0)
     if total_weight <= 0:
         return FusionResult(0.0, 0.0, {})
@@ -108,10 +131,27 @@ def fuse(sources: list[SourceScore]) -> FusionResult:
         for s in sources
     }
 
+    confidence = max(0.0, min(1.0, confidence))
+
+    # Bonuses close a fraction of the remaining headroom, so they cannot push a
+    # weak case to certainty and cannot take a strong one past 1.0.
+    applied: dict[str, dict] = {}
+    for bonus in bonuses or []:
+        strength = max(0.0, min(1.0, bonus.strength))
+        gain = (1.0 - confidence) * bonus.weight * strength
+        confidence += gain
+        applied[bonus.name] = {
+            "strength": round(strength, 4),
+            "weight": bonus.weight,
+            "gain": round(gain, 4),
+            "note": bonus.note,
+        }
+
     return FusionResult(
         confidence=max(0.0, min(1.0, confidence)),
         coverage=coverage,
         sources=detail,
+        bonuses=applied,
     )
 
 

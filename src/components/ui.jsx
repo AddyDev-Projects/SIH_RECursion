@@ -165,6 +165,31 @@ export function EvidenceBar({ label, value, tone, delay = 0, hint }) {
     );
   }
 
+  // A negative score is evidence *against* — a third state again, and the one
+  // most easily lost. Drawn in red and labelled, so it can never be mistaken
+  // for a weak positive or for a source that simply had nothing to say.
+  if (value < 0) {
+    return (
+      <div ref={ref} className="stack gap-6"
+           title={hint || 'The two records actively disagree on this attribute.'}>
+        <div className="kv">
+          <span className="k">{label}</span>
+          <span className="mono" style={{ fontSize: 10, color: '#ff6b7d', letterSpacing: '.1em' }}>
+            CONFLICTS {value}%
+          </span>
+        </div>
+        <div className="meter" style={{ background: 'rgba(255,107,125,.10)' }}>
+          <i style={{
+            width: inView ? `${Math.min(100, -value)}%` : 0,
+            transitionDelay: `${delay}ms`,
+            background: 'linear-gradient(90deg, #ff6b7d, #ff6b7d66)',
+            boxShadow: '0 0 10px -2px #ff6b7d',
+          }} />
+        </div>
+      </div>
+    );
+  }
+
   const col = tone || confColor(value);
   return (
     <div ref={ref} className="stack gap-6" title={hint}>

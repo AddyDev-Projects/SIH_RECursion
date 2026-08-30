@@ -19,11 +19,12 @@ export default function Method() {
 /* ================================================================ */
 function Uncertainty() {
   const rows = [
-    { k: 'Age', v: '23–27 years', state: 'RANGE', note: 'Interval overlap is scored proportionally — a candidate aged 24–30 scores partial, not zero.' },
-    { k: 'Height', v: '165–172 cm', state: 'RANGE', note: 'Wide intervals contribute less evidence than tight ones, but still contribute.' },
+    { k: 'Age', v: '23–27 years', state: 'RANGE', note: 'Containment scores high, partial overlap scores by intersection over union, a gap under a year is neutral, and a wider gap is a penalty proportional to it.' },
+    { k: 'Height', v: '165–172 cm', state: 'RANGE', note: 'Wide intervals contribute less evidence than tight ones, but still contribute. For a child, projected forward through growth medians first.' },
     { k: 'Sex', v: 'Female', state: 'EXACT', note: 'Exact categorical values are usable in the hard-search stage as a cheap deterministic filter.' },
+    { k: 'Name', v: 'Ravi Kumar', state: 'EXACT', note: 'Agreement adds a small amount of support. Disagreement scores exactly the same as an unrecorded name — aliases and spellings must never eliminate anyone.' },
     { k: 'Location', v: 'Unknown', state: 'UNKNOWN', note: 'No geographic evidence available. Contributes nothing — and removes nothing.' },
-    { k: 'Blood type', v: 'Unknown', state: 'UNKNOWN', note: 'Frequently missing at intake. Treated as absent evidence, never as a mismatch.' },
+    { k: 'Blood type', v: 'Unknown', state: 'UNKNOWN', note: 'Frequently missing at intake. Treated as absent evidence, never as a mismatch — but a recorded disagreement is decisive, because blood type does not change.' },
   ];
   const tone = { EXACT: 'green', RANGE: 'cyan', UNKNOWN: 'gray' };
 
@@ -307,7 +308,9 @@ function TimeAware() {
             </div>
             <p style={{ fontSize: 11.5, color: 'var(--dim)', marginTop: 14, lineHeight: 1.6 }}>
               The search interval widens with elapsed time to absorb growth variance — an 8-year-old reported
-              in 2019 is matched against candidates aged roughly 14–16 today.
+              in 2019 is matched against candidates aged roughly 14–16 today. Height is carried forward the
+              same way, through national growth medians: 132 cm at age nine becomes roughly 156–181 cm seven
+              years later, so the correct match reads as agreement instead of a 33 cm contradiction.
             </p>
           </div>
 

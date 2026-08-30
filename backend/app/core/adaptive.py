@@ -137,6 +137,60 @@ def _attribute_discriminator(probe: Case, group: list[dict]) -> Question | None:
     return None
 
 
+# A run is "concentrated" when the leader stands clear of the field by at least
+# this much. Below it, the ranking has not actually decided anything.
+CONCENTRATED_MARGIN = 0.10
+
+# How many candidates an officer is shown when the distribution is concentrated.
+SHORTLIST = 6
+
+
+def classify_distribution(candidates: list[dict]) -> dict:
+    """Which of the two cases this run is in, and why.
+
+    The shape of the confidence distribution decides what happens next:
+
+    **Concentrated** — a small group of strong candidates stands clear. Show the
+    shortlist and let the officer work. Lower-confidence records stay reachable
+    but do not need attention.
+
+    **Distributed** — confidence is spread across many candidates, which means
+    the records genuinely do not separate them. More computation will not help;
+    the models have already used everything on file. What separates them is an
+    observation only a person can make, so a marker questionnaire is generated.
+
+    Reporting this explicitly matters: an officer looking at five candidates
+    within two points of each other should be told the ranking has not decided
+    anything, not left to read a top position as a finding.
+    """
+    if not candidates:
+        return {"shape": "empty", "margin": None, "leader": None,
+                "shortlist": 0, "needs_question": False,
+                "note": "No candidate met the confidence floor."}
+
+    leader = candidates[0]["confidence"]
+    runner_up = candidates[1]["confidence"] if len(candidates) > 1 else 0.0
+    margin = leader - runner_up
+    contenders = sum(1 for c in candidates if leader - c["confidence"] <= TIE_BAND)
+
+    concentrated = margin >= CONCENTRATED_MARGIN or contenders < MIN_GROUP
+    return {
+        "shape": "concentrated" if concentrated else "distributed",
+        "margin": round(margin, 4),
+        "leader": round(leader, 4),
+        "contenders": contenders,
+        "shortlist": min(SHORTLIST, len(candidates)),
+        "needs_question": not concentrated,
+        "note": (
+            f"The leading candidate stands {margin:.0%} clear of the next; the ranking "
+            f"separates them."
+            if concentrated else
+            f"{contenders} candidates sit within {TIE_BAND:.0%} of the leader. The records "
+            f"on file do not separate them, so an officer observation is requested."
+        ),
+    }
+
+
 def generate(probe: Case, candidates: list[dict]) -> Question | None:
     """Return a targeted question, or None when the ranking is already decisive."""
     group = _tied_group(candidates)

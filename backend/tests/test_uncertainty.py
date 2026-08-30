@@ -50,14 +50,51 @@ class TestComparison:
         vague = compare(Interval.range(20, 40), Interval.range(24, 26), decay=3)
         assert tight > vague
 
-    def test_disjoint_intervals_decay_rather_than_zero(self):
-        near = compare(Interval.range(23, 27), Interval.range(28, 30), decay=3)
-        far = compare(Interval.range(23, 27), Interval.range(50, 55), decay=3)
-        assert 0 < far < near < 1
+    # -- the four cases of the specified age metric -------------------------
+    def test_containment_scores_a_solid_positive_not_an_iou_penalty(self):
+        """An exact age inside a candidate's range is agreement, not a near miss.
 
-    def test_decay_is_monotonic_in_the_gap(self):
-        scores = [compare(Interval.exact(20), Interval.exact(20 + g), decay=3) for g in (1, 3, 6, 12)]
+        Intersection over Union rates 25 against 23–27 at 0.25, which punishes a
+        record for the width of the interval the *other* party chose. Precise
+        reporting must not be scored worse than vague reporting.
+        """
+        contained = compare(Interval.exact(25), Interval.range(23, 27), decay=4)
+        assert contained >= 0.80
+        assert contained > 0.25          # what plain IoU would have given
+
+    def test_containment_rises_as_the_widths_converge(self):
+        loose = compare(Interval.exact(25), Interval.range(15, 35), decay=4)
+        close = compare(Interval.range(24, 26), Interval.range(23, 27), decay=4)
+        assert 0.80 <= loose < close <= 1.0
+
+    def test_partial_overlap_is_intersection_over_union(self):
+        # 23–27 against 25–31: intersection 2, union 8.
+        assert compare(Interval.range(23, 27), Interval.range(25, 31), decay=4) == pytest.approx(0.25)
+
+    def test_a_small_gap_is_neutral_neither_credit_nor_penalty(self):
+        """Estimates are wrong by a year all the time; that is not evidence."""
+        assert compare(Interval.range(23, 27), Interval.range(27.5, 30),
+                       decay=4, neutral_gap=1.0) == 0.0
+
+    def test_a_large_gap_is_a_negative_penalty(self):
+        s = compare(Interval.range(23, 27), Interval.range(31, 34), decay=4, neutral_gap=1.0)
+        assert s < 0
+
+    def test_the_penalty_grows_with_the_gap_and_saturates_at_minus_one(self):
+        scores = [
+            compare(Interval.exact(20), Interval.exact(20 + g), decay=4, neutral_gap=1.0)
+            for g in (0.5, 2, 3, 5, 40)
+        ]
         assert scores == sorted(scores, reverse=True)
+        assert scores[0] == 0.0          # inside the neutral band
+        assert scores[-1] == -1.0        # saturated, never worse
+        assert min(scores) >= -1.0
+
+    def test_scores_stay_within_the_signed_range(self):
+        for a, b in [((20, 24), (20, 24)), ((20, 24), (22, 30)), ((20, 24), (60, 70)),
+                     ((0, 100), (50, 51)), ((5, 5), (5, 5))]:
+            s = compare(Interval.range(*a), Interval.range(*b), decay=4, neutral_gap=1.0)
+            assert -1.0 <= s <= 1.0
 
     def test_overlaps_never_excludes_on_unknown(self):
         assert overlaps(Interval.unknown(), Interval.exact(5)) is True

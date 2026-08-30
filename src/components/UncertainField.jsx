@@ -1,23 +1,36 @@
 import { HelpCircle } from 'lucide-react';
 import { Tip } from './ui';
 
-const MODES = [
+const ALL_MODES = [
   { id: 'exact', label: 'Exact' },
   { id: 'range', label: 'Range' },
   { id: 'unknown', label: 'Unknown' },
 ];
+
+/** Fields where a bounded interval is meaningless. */
+export const NO_RANGE = ['exact', 'unknown'];
 
 /**
  * UncertainField — the schema primitive behind the whole platform.
  * Every attribute can be recorded as an exact value, a bounded interval,
  * or explicitly unknown. Unknown is a recorded state, not an empty field:
  * downstream scoring treats it as neutral rather than disqualifying.
+ *
+ * `modes` narrows what may be offered. A range only means something on an
+ * ordered quantity — an age or a height can genuinely be "somewhere between
+ * these two numbers". A name, a category or a place name cannot: there is no
+ * ordering to be between, so offering the control invites input the matcher
+ * has no way to compare. Pass NO_RANGE for those.
  */
 export default function UncertainField({
   label, value, onChange, unit = '', placeholder = '', hint,
-  min = '', max = '', options,
+  min = '', max = '', options, modes,
 }) {
-  const mode = value?.mode || 'exact';
+  const allowed = modes ? ALL_MODES.filter((m) => modes.includes(m.id)) : ALL_MODES;
+  let mode = value?.mode || 'exact';
+  // A value carried over from a wider configuration must not strand the field
+  // on a control that is no longer rendered.
+  if (!allowed.some((m) => m.id === mode)) mode = allowed[0].id;
   const set = (patch) => onChange({ ...value, ...patch });
 
   return (
@@ -32,7 +45,7 @@ export default function UncertainField({
           )}
         </span>
         <div className="seg">
-          {MODES.map((m) => (
+          {allowed.map((m) => (
             <button key={m.id} type="button" data-on={mode === m.id} data-tone={m.id}
                     onClick={() => set({ mode: m.id })}>{m.label}</button>
           ))}
