@@ -55,7 +55,7 @@ function Shell() {
   const pages = {
     dashboard: <Dashboard go={go} />,
     cases: <Cases go={go} />,
-    newcase: <NewCase go={go} />,
+    newcase: <NewCase go={go} params={params} />,
     match: <MatchIntelligence go={go} params={params} />,
     compare: <Comparison go={go} params={params} />,
     case: <CaseDetail go={go} params={params} />,

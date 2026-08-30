@@ -15,7 +15,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api import analytics, auth, cases, matching
+from app.api import analytics, auth, cases, matching, vision as vision_api
 from app.config import settings
 from app.db.session import init_db
 
@@ -85,6 +85,7 @@ app.include_router(cases.extract_router)
 app.include_router(matching.router)
 app.include_router(analytics.router)
 app.include_router(auth.router)
+app.include_router(vision_api.router)
 
 
 @app.exception_handler(ValueError)

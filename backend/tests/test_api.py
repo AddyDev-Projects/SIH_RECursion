@@ -6,6 +6,8 @@ import io
 import pytest
 
 from app.synthetic import portrait
+from app.services import vision
+from app.services.vision import FALLBACK_MODEL, DetectedFace, LocalDescriptorProvider, QualityReport, VisionClient
 
 
 def _png(subject: int, variant: int = 0, **kw) -> bytes:
@@ -13,6 +15,26 @@ def _png(subject: int, variant: int = 0, **kw) -> bytes:
     ok, buf = cv2.imencode(".png", portrait(subject, variant, **kw))
     assert ok
     return buf.tobytes()
+
+
+class ApiVisionProvider:
+    name = "api-test-provider"
+
+    def __init__(self, faces=1):
+        self.faces = faces
+
+    def available(self):
+        return True
+
+    def load(self):
+        return None
+
+    def detect(self, image):
+        return [DetectedFace(box=(20 + i * 10, 20, 140, 140)) for i in range(self.faces)]
+
+    def embed(self, image, face):
+        import numpy as np
+        return np.array([1.0, 0.0, 0.0], dtype=np.float32)
 
 
 @pytest.fixture(scope="module")
@@ -253,6 +275,126 @@ class TestImagesAndQuality:
             files={"file": ("x.txt", io.BytesIO(b"not an image"), "text/plain")},
         )
         assert r.status_code == 415
+
+
+class TestVisionAnalysisEndpoint:
+    def test_valid_image_can_be_analyzed(self, client, monkeypatch):
+        monkeypatch.setattr(vision, "_client", VisionClient(ApiVisionProvider(faces=1)))
+        r = client.post(
+            "/api/vision/analyze",
+            files={"file": ("face.png", io.BytesIO(_png(701, 0)), "image/png")},
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["quality"]["face_count"] == 1
+        assert 0 <= body["quality"]["quality_score"] <= 1
+        assert body["face"]["count"] == 1
+        assert body["embedding"]["generated"] is True
+
+    def test_invalid_image_is_rejected(self, client):
+        r = client.post(
+            "/api/vision/analyze",
+            files={"file": ("x.txt", io.BytesIO(b"not an image"), "text/plain")},
+        )
+        assert r.status_code == 415
+
+        r = client.post(
+            "/api/vision/analyze",
+            files={"file": ("bad.png", io.BytesIO(b"not an image"), "image/png")},
+        )
+        assert r.status_code == 400
+
+    def test_no_face_is_handled(self, client, monkeypatch):
+        monkeypatch.setattr(vision, "_client", VisionClient(ApiVisionProvider(faces=0)))
+        body = client.post(
+            "/api/vision/analyze",
+            files={"file": ("noface.png", io.BytesIO(_png(702, 0)), "image/png")},
+        ).json()
+        assert body["face"] == {"detected": False, "count": 0, "box": None}
+        assert "no_face_detected" in body["quality"]["flags"]
+        assert body["quality"]["usable"] is False
+
+    def test_multiple_faces_are_handled(self, client, monkeypatch):
+        monkeypatch.setattr(vision, "_client", VisionClient(ApiVisionProvider(faces=3)))
+        body = client.post(
+            "/api/vision/analyze",
+            files={"file": ("group.png", io.BytesIO(_png(703, 0)), "image/png")},
+        ).json()
+        assert body["face"]["count"] == 3
+        assert "multiple_faces" in body["quality"]["flags"]
+        assert body["quality"]["usable"] is False
+
+    def test_quality_result_comes_from_vision_client(self, client, monkeypatch):
+        class FakeEmbedding:
+            ok = True
+            model = "fake-local"
+
+        class FakeClient:
+            def check_quality(self, image):
+                return QualityReport(
+                    usable=False,
+                    quality_score=0.4321,
+                    flags=["blurred"],
+                    face_count=1,
+                    components={"sharpness": 0.1},
+                    detail={"width": 10, "height": 10, "face_box": [1, 2, 3, 4]},
+                )
+
+            def get_embedding(self, image, quality=None):
+                assert quality.quality_score == 0.4321
+                return FakeEmbedding()
+
+            def health(self):
+                return {
+                    "backend": "fake-local",
+                    "real_arcface": False,
+                    "device": "cpu",
+                    "local_only": True,
+                    "calibration": {"threshold": 0.7, "reliability": 0.08},
+                }
+
+        monkeypatch.setattr(vision, "get_client", lambda: FakeClient())
+        body = client.post(
+            "/api/vision/analyze",
+            files={"file": ("face.png", io.BytesIO(_png(704, 0)), "image/png")},
+        ).json()
+        assert body["quality"]["quality_score"] == 0.4321
+        assert body["quality"]["flags"] == ["blurred"]
+        assert body["face"]["box"] == [1, 2, 3, 4]
+
+    def test_embedding_is_never_serialized(self, client, monkeypatch):
+        monkeypatch.setattr(vision, "_client", VisionClient(ApiVisionProvider(faces=1)))
+        body = client.post(
+            "/api/vision/analyze",
+            files={"file": ("face.png", io.BytesIO(_png(705, 0)), "image/png")},
+        ).json()
+        assert "vector" not in body["embedding"]
+        assert "embedding" not in body["quality"]
+
+    def test_face_analysis_does_not_make_network_requests(self, client, monkeypatch):
+        import socket
+
+        def refuse(*args, **kwargs):
+            raise AssertionError("the vision analysis endpoint attempted a network connection")
+
+        monkeypatch.setattr(socket.socket, "connect", refuse)
+        monkeypatch.setattr(socket, "create_connection", refuse)
+        monkeypatch.setattr(vision, "_client", VisionClient(ApiVisionProvider(faces=1)))
+        r = client.post(
+            "/api/vision/analyze",
+            files={"file": ("face.png", io.BytesIO(_png(706, 0)), "image/png")},
+        )
+        assert r.status_code == 200
+
+    def test_fallback_provider_is_reported(self, client, monkeypatch):
+        monkeypatch.setattr(vision, "_client", VisionClient(LocalDescriptorProvider()))
+        body = client.post(
+            "/api/vision/analyze",
+            files={"file": ("face.png", io.BytesIO(_png(707, 0)), "image/png")},
+        ).json()
+        assert body["vision"]["backend"] == FALLBACK_MODEL
+        assert body["vision"]["real_arcface"] is False
+        assert body["vision"]["local_only"] is True
 
 
 class TestHumanInTheLoop:

@@ -163,6 +163,60 @@ def get_case(case_id: str, db: Session = Depends(get_db)):
     return CaseOut.of(case)
 
 
+@router.put("/{case_id}", response_model=CaseOut)
+def update_case(case_id: str, payload: CaseIn, db: Session = Depends(get_db)):
+    """Edit a case without changing its biometric vectors or match history."""
+    case = _load(db, case_id)
+    case_number = payload.case_number or case.case_number
+    existing = db.scalar(select(Case.id).where(Case.case_number == case_number, Case.id != case.id))
+    if existing:
+        raise HTTPException(409, f"Case number {case_number} already exists")
+
+    age_mode, age_lo, age_hi = payload.age.to_bounds()
+    h_mode, h_lo, h_hi = payload.height.to_bounds()
+    observed = payload.age_observed_on
+    if observed is None and age_mode != "unknown":
+        observed = payload.last_seen_at.date() if payload.last_seen_at else date.today()
+
+    case.case_number = case_number
+    case.case_type = payload.case_type
+    case.status = payload.status or case.status
+    case.priority = payload.priority
+    case.name = payload.name
+    case.name_known = bool(payload.name)
+    case.age_mode = age_mode
+    case.age_lo = age_lo
+    case.age_hi = age_hi
+    case.age_observed_on = observed
+    case.height_mode = h_mode
+    case.height_lo = h_lo
+    case.height_hi = h_hi
+    case.sex = payload.sex
+    case.build = payload.build
+    case.blood_type = payload.blood_type
+    case.last_seen_at = payload.last_seen_at
+    case.location_text = payload.location_text
+    case.district = payload.district
+    case.state = payload.state
+    case.lat = payload.lat
+    case.lon = payload.lon
+    case.circumstances = payload.circumstances
+    case.clothing = payload.clothing
+    case.appearance = payload.appearance
+    case.officer = payload.officer
+
+    for mark in list(case.marks):
+        db.delete(mark)
+    db.flush()
+    for mark in payload.marks:
+        _attach_mark(db, case, mark)
+
+    _audit(db, "case.update", "case", case.id, {"case_number": case.case_number}, payload.officer)
+    db.commit()
+    db.refresh(case)
+    return CaseOut.of(case)
+
+
 def _load(db: Session, case_id: str) -> Case:
     stmt = select(Case).options(selectinload(Case.marks), selectinload(Case.images))
     case = db.scalar(stmt.where(Case.id == case_id)) or db.scalar(stmt.where(Case.case_number == case_id))

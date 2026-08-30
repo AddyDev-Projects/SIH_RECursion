@@ -75,6 +75,7 @@ export function listCases({ caseType, state, priority, q, limit = 60 } = {}, sig
 
 export const getCase = (id, signal) => request(`/api/cases/${encodeURIComponent(id)}`, { signal });
 export const createCase = (payload) => request('/api/cases', { method: 'POST', body: payload });
+export const updateCase = (id, payload) => request(`/api/cases/${encodeURIComponent(id)}`, { method: 'PUT', body: payload });
 export const deleteCase = (id) => request(`/api/cases/${id}`, { method: 'DELETE' });
 
 export const addMark = (caseId, mark) =>
@@ -85,6 +86,12 @@ export function uploadImage(caseId, file, slot = 'face') {
   form.append('file', file);
   form.append('slot', slot);
   return request(`/api/cases/${caseId}/images`, { method: 'POST', body: form, raw: true, timeout: 60000 });
+}
+
+export function analyzeImage(file) {
+  const form = new FormData();
+  form.append('file', file);
+  return request('/api/vision/analyze', { method: 'POST', body: form, raw: true, timeout: 60000 });
 }
 
 /* ------------------------------------------------------------ matching --- */
@@ -160,6 +167,7 @@ export function adaptCase(record) {
     circumstances: record.circumstances ?? '',
     clothing: record.clothing ?? '',
     marks: (record.marks ?? []).map((m) => ({
+      id: m.id,
       kind: m.kind ?? 'Feature',
       location: m.body_location ?? '',
       side: m.side ?? '',
@@ -167,6 +175,7 @@ export function adaptCase(record) {
       shape: m.shape ?? '',
       text: m.description ?? '',
     })),
+    images: record.images ?? [],
     imageQuality: (record.images ?? [])[0]?.quality_score ?? null,
     officer: record.officer ?? '—',
     opened: (record.created_at || '').slice(0, 10),

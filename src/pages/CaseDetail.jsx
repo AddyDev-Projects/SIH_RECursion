@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import {
   ArrowLeft, MapPin, CalendarDays, Shirt, Fingerprint, Radar, ChevronRight,
-  Pencil, ShieldCheck, Image as ImageIcon, NotebookPen, Sparkles,
+  Pencil, ShieldCheck, Image as ImageIcon, NotebookPen, Sparkles, Trash2, Loader2,
 } from 'lucide-react';
 import { CASES, TIMELINE, CANDIDATES } from '../data/sample';
-import { getCase, listRuns, getRun, listVerifications, adaptCase, adaptCandidate } from '../api/client';
+import { deleteCase, getCase, listRuns, getRun, listVerifications, adaptCase, adaptCandidate } from '../api/client';
 import { useApiData } from '../api/useApiData';
 import { useBackend } from '../api/BackendContext';
 import { SourceBanner, LoadingRows } from '../components/DataState';
@@ -28,6 +28,8 @@ export default function CaseDetail({ go, params }) {
   );
 
   const [tab, setTab] = useState('Overview');
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
   const seed = parseInt(String(c.id).replace(/\D/g, '').slice(-4) || '1', 10);
 
   // Candidates come from this case's most recent stored run — not from the
@@ -61,6 +63,20 @@ export default function CaseDetail({ go, params }) {
 
   const ageV = c.ageMode === 'range' ? { mode: 'range', min: c.ageMin, max: c.ageMax } : { mode: 'exact', exact: c.ageExact };
   const hV = c.heightMode === 'range' ? { mode: 'range', min: c.heightMin, max: c.heightMax } : { mode: 'exact', exact: c.heightExact };
+
+  const removeCase = async () => {
+    if (!live || deleting) return;
+    setDeleteError('');
+    if (!window.confirm(`Delete case ${c.id}? This removes the case record and stored evidence from the index.`)) return;
+    setDeleting(true);
+    try {
+      await deleteCase(c.uuid || c.id);
+      go('cases');
+    } catch (err) {
+      setDeleteError(err.message || 'Could not delete this case.');
+      setDeleting(false);
+    }
+  };
 
   return (
     <div className="stack gap-24">
@@ -102,10 +118,21 @@ export default function CaseDetail({ go, params }) {
                 <button className="btn btn-primary btn-sm" onClick={() => go('match', { id: c.id })}>
                   <Radar size={13} strokeWidth={2.1} /> Match intelligence
                 </button>
-                <button className="btn btn-sm btn-ghost"><Pencil size={13} strokeWidth={2} /> Edit case</button>
+                <button className="btn btn-sm btn-ghost" disabled={!live}
+                        onClick={() => go('newcase', { id: c.uuid || c.id })}>
+                  <Pencil size={13} strokeWidth={2} /> Edit case
+                </button>
+                <button className="btn btn-sm btn-danger" disabled={!live || deleting}
+                        onClick={removeCase}>
+                  {deleting ? <Loader2 size={13} className="spin" /> : <Trash2 size={13} strokeWidth={2} />}
+                  Delete case
+                </button>
               </div>
             </div>
           </div>
+          {deleteError && (
+            <div className="mt-16" style={{ color: '#ffb3bb', fontSize: 12.5 }}>{deleteError}</div>
+          )}
         </div>
       </div>
 
@@ -116,13 +143,13 @@ export default function CaseDetail({ go, params }) {
       <div key={tab} className="page-enter">
         {tab === 'Overview' && <Overview c={c} ageV={ageV} hV={hV} />}
         {tab === 'Timeline' && <TimelineTab events={timeline} live={live} />}
-        {tab === 'Evidence' && <EvidenceTab c={c} seed={seed} />}
+        {tab === 'Evidence' && <EvidenceTab c={c} seed={seed} live={live} />}
         {tab === 'Potential Matches' && (
           <MatchesTab go={go} caseId={requested} run={run.data}
                       rows={runCandidates} loading={run.loading || runs.loading} />
         )}
-        {tab === 'AI Analysis' && <AnalysisTab c={c} top={runCandidates?.[0] ?? null} />}
-        {tab === 'Investigation Notes' && <NotesTab c={c} />}
+        {tab === 'AI Analysis' && <AnalysisTab c={c} top={runCandidates?.[0] ?? null} run={run.data} />}
+        {tab === 'Investigation Notes' && <NotesTab c={c} live={live} />}
       </div>
     </div>
   );
@@ -254,8 +281,16 @@ function TimelineTab({ events, live }) {
 }
 
 /* ---------------------------------------------------------------- */
-function EvidenceTab({ c, seed }) {
-  const imgs = [
+function EvidenceTab({ c, seed, live }) {
+  const imgs = live ? (c.images || []).map((img) => ({
+    label: `${img.slot || 'image'} photograph`,
+    q: img.quality_score,
+    resolution: img.resolution_label,
+    face: img.face_detected,
+    visibility: img.face_visibility,
+    model: img.embedding_model,
+    detail: img.quality_detail,
+  })) : [
     { label: 'Face photograph', s: seed, q: c.imageQuality, lm: true },
     { label: 'Full-body photograph', s: seed + 11, q: Math.max(0.55, c.imageQuality - 0.09), lm: false },
     { label: 'Side profile', s: seed + 23, q: Math.max(0.5, c.imageQuality - 0.16), lm: true },
@@ -264,26 +299,50 @@ function EvidenceTab({ c, seed }) {
     <div className="stack gap-16">
       <div className="panel ticked panel-pad stack gap-16">
         <span className="section-title"><ImageIcon size={12} strokeWidth={2} style={{ marginLeft: -2 }} /> Biometric evidence</span>
-        <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 14 }}>
-          {imgs.map((im, i) => (
-            <div key={im.label} className="panel flat hoverable" style={{ padding: 13, animation: `fadeUp .5s ${i * 80}ms var(--ease-out) both` }}>
-              <Portrait seed={im.s} size={'100%'} landmarks={im.lm} quality={im.q} radius={10}
-                        tone={c.type === 'unidentified' ? 'candidate' : undefined} />
-              <div style={{ fontSize: 12.5, fontWeight: 600, marginTop: 11 }}>{im.label}</div>
-              <div className="meter mt-8"><i style={{ width: `${im.q * 100}%`, background: im.q >= 0.85 ? '#35dfa0' : im.q >= 0.7 ? '#35d6ff' : '#ffb156' }} /></div>
-              <div className="row between mt-8">
-                <span className="mono" style={{ fontSize: 9.5, color: 'var(--dim)' }}>QUALITY</span>
-                <span className="mono" style={{ fontSize: 10.5 }}>{im.q.toFixed(2)}</span>
+        {!imgs.length ? (
+          <div className="panel flat" style={{ padding: 20, color: 'var(--muted)', fontSize: 12.5 }}>
+            No biometric images are attached to this case.
+          </div>
+        ) : (
+          <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 14 }}>
+            {imgs.map((im, i) => (
+              <div key={`${im.label}-${i}`} className="panel flat hoverable" style={{ padding: 13, animation: `fadeUp .5s ${i * 80}ms var(--ease-out) both` }}>
+                {!live && (
+                  <Portrait seed={im.s} size={'100%'} landmarks={im.lm} quality={im.q} radius={10}
+                            tone={c.type === 'unidentified' ? 'candidate' : undefined} />
+                )}
+                <div style={{ fontSize: 12.5, fontWeight: 600, marginTop: live ? 0 : 11 }}>{im.label}</div>
+                {im.q != null && (
+                  <>
+                    <div className="meter mt-8">
+                      <i style={{ width: `${im.q * 100}%`, background: im.q >= 0.85 ? '#35dfa0' : im.q >= 0.7 ? '#35d6ff' : '#ffb156' }} />
+                    </div>
+                    <div className="row between mt-8">
+                      <span className="mono" style={{ fontSize: 9.5, color: 'var(--dim)' }}>QUALITY</span>
+                      <span className="mono" style={{ fontSize: 10.5 }}>{im.q.toFixed(2)}</span>
+                    </div>
+                  </>
+                )}
+                {live && (
+                  <div className="stack gap-7 mt-12">
+                    <div className="kv"><span className="k">Face</span><span className="v">{im.face ? 'Detected' : 'Not detected'}</span></div>
+                    <div className="kv"><span className="k">Resolution</span><span className="v">{im.resolution || 'Measured'}</span></div>
+                    <div className="kv"><span className="k">Visibility</span><span className="v">{im.visibility == null ? '—' : `${Math.round(im.visibility * 100)}%`}</span></div>
+                    <div className="kv"><span className="k">Embedding</span><span className="v">{im.model || 'Not generated'}</span></div>
+                  </div>
+                )}
               </div>
-            </div>
-          ))}
-        </div>
-        <div className="row gap-12 wrap" style={{ padding: '11px 13px', borderRadius: 10, background: 'rgba(53,214,255,.05)', border: '1px solid rgba(53,214,255,.2)' }}>
-          <span className="embed-chip">512-D FACE EMBEDDING</span>
-          <span style={{ fontSize: 12, color: 'var(--text-2)' }}>
-            Generated from the highest-quality frontal image. Vectors are stored encrypted and never surfaced in the interface.
-          </span>
-        </div>
+            ))}
+          </div>
+        )}
+        {imgs.some((im) => im.model) && (
+          <div className="row gap-12 wrap" style={{ padding: '11px 13px', borderRadius: 10, background: 'rgba(53,214,255,.05)', border: '1px solid rgba(53,214,255,.2)' }}>
+            <span className="embed-chip">FACE EMBEDDING STORED</span>
+            <span style={{ fontSize: 12, color: 'var(--text-2)' }}>
+              The vector is persisted for local comparison and is never surfaced in the interface.
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -368,7 +427,7 @@ function MatchesTab({ go, caseId, run, rows: live, loading }) {
 }
 
 /* ---------------------------------------------------------------- */
-function AnalysisTab({ c, top: liveTop }) {
+function AnalysisTab({ c, top: liveTop, run }) {
   const { online } = useBackend();
   const top = liveTop ?? (online ? null : CANDIDATES[0]);
 
@@ -385,13 +444,7 @@ function AnalysisTab({ c, top: liveTop }) {
     <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 16 }}>
       <div className="panel ticked panel-pad stack gap-16">
         <span className="section-title"><Sparkles size={12} strokeWidth={2} style={{ marginLeft: -2 }} /> Evidence contribution</span>
-        <div className="stack gap-12">
-          <EvidenceBar label="Facial evidence (quality-adjusted)" value={top.scores.face} />
-          <EvidenceBar label="Identification-mark similarity" value={top.scores.marks} />
-          <EvidenceBar label="Demographic interval overlap" value={top.scores.demographic} />
-          <EvidenceBar label="Temporal plausibility" value={top.scores.time} />
-          <EvidenceBar label="Geospatial plausibility" value={top.scores.location} />
-        </div>
+        <SourceWeights sources={top.sources} scores={top.scores} />
         <div className="row between" style={{ paddingTop: 13, borderTop: '1px solid var(--line)' }}>
           <span className="mono" style={{ fontSize: 10, letterSpacing: '.13em', color: 'var(--dim)' }}>FUSED CONFIDENCE</span>
           <span className="num" style={{ fontSize: 22, fontWeight: 600, color: col }}>{top.confidence}%</span>
@@ -410,22 +463,70 @@ function AnalysisTab({ c, top: liveTop }) {
             </div>
           ))}
         </div>
-        <div className="stack gap-8" style={{ paddingTop: 13, borderTop: '1px solid var(--line)' }}>
-          <span className="eyebrow">SEARCH EXECUTION</span>
-          <div className="kv"><span className="k">Records searched</span><span className="v">12,482</span></div>
-          <div className="kv"><span className="k">Facial comparisons run</span><span className="v">37</span></div>
-          <div className="kv"><span className="k">Candidates returned</span><span className="v">{c.matches}</span></div>
-          <div className="kv"><span className="k">Total runtime</span><span className="v">4.89 s</span></div>
-        </div>
+        {run && (
+          <div className="stack gap-8" style={{ paddingTop: 13, borderTop: '1px solid var(--line)' }}>
+            <span className="eyebrow">SEARCH EXECUTION</span>
+            <div className="kv"><span className="k">Records searched</span><span className="v">{run.corpus_size?.toLocaleString('en-IN') ?? '—'}</span></div>
+            <div className="kv"><span className="k">Candidates returned</span><span className="v">{run.candidates?.length ?? c.matches}</span></div>
+            <div className="kv"><span className="k">Total runtime</span><span className="v">{run.duration_ms ? `${(run.duration_ms / 1000).toFixed(2)} s` : '—'}</span></div>
+          </div>
+        )}
         <HumanLoopNotice compact />
       </div>
     </div>
   );
 }
 
+function SourceWeights({ sources, scores }) {
+  const labels = {
+    face: 'Facial evidence',
+    marks: 'Identification marks',
+    demographic: 'Demographics',
+    time: 'Temporal plausibility',
+    location: 'Geospatial plausibility',
+  };
+  const rows = Object.entries(sources || {}).map(([name, detail]) => ({
+    name,
+    label: labels[name] || name,
+    score: detail.score == null ? scores?.[name] : Math.round(detail.score * 100),
+    weight: Math.round((detail.weight ?? 0) * 100),
+    share: Math.round((detail.share ?? 0) * 100),
+    contribution: Math.round((detail.contribution ?? 0) * 100),
+    available: detail.available,
+  }));
+  if (!rows.length) {
+    return (
+      <div className="stack gap-12">
+        <EvidenceBar label="Facial evidence (quality-adjusted)" value={scores.face} />
+        <EvidenceBar label="Identification-mark similarity" value={scores.marks} />
+        <EvidenceBar label="Demographic interval overlap" value={scores.demographic} />
+        <EvidenceBar label="Temporal plausibility" value={scores.time} />
+        <EvidenceBar label="Geospatial plausibility" value={scores.location} />
+      </div>
+    );
+  }
+  return (
+    <div className="stack gap-12">
+      {rows.map((r) => (
+        <div key={r.name} className="stack gap-7">
+          <div className="kv">
+            <span className="k">{r.label}</span>
+            <span className="v">{r.available ? `${r.score}% score · ${r.weight}% weight` : `${r.weight}% weight · unavailable`}</span>
+          </div>
+          <div className="meter"><i style={{ width: `${Math.min(100, r.weight * 2)}%`, background: r.available ? '#35d6ff' : 'var(--faint)' }} /></div>
+          <div className="row between" style={{ fontSize: 10.5, color: 'var(--dim)' }}>
+            <span>Share {r.share}%</span>
+            <span>Contribution {r.available ? `${r.contribution}%` : '—'}</span>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /* ---------------------------------------------------------------- */
-function NotesTab({ c }) {
-  const [notes, setNotes] = useState([
+function NotesTab({ c, live }) {
+  const [notes, setNotes] = useState(live ? [] : [
     { t: '27 Aug 2026 · 10:12', who: c.officer, body: 'Confirmed presence of left-eyebrow scar against candidate #01 imagery. Requested hospital records from the originating district for cross-verification.' },
     { t: '19 Aug 2026 · 16:40', who: 'SI. K. Deshmukh', body: 'Family contacted regarding the new Chennai record. Advised that no identification is confirmed and that verification is pending.' },
   ]);
@@ -447,6 +548,11 @@ function NotesTab({ c }) {
       </div>
 
       <div className="stack gap-12">
+        {!notes.length && (
+          <div className="panel flat" style={{ padding: 18, color: 'var(--muted)', fontSize: 12.5 }}>
+            No investigation notes are stored for this case yet.
+          </div>
+        )}
         {notes.map((n, i) => (
           <div key={i} className="panel flat" style={{ padding: 15, animation: `fadeUp .45s ${i * 60}ms var(--ease-out) both` }}>
             <div className="row between wrap gap-10">

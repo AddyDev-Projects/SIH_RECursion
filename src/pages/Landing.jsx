@@ -3,10 +3,11 @@ import { ArrowRight, ChevronDown, Layers, Filter, ScanFace, Scale, UserCheck } f
 import HeroVisual from '../components/HeroVisual';
 import { Logo } from '../components/TopNav';
 import { Reveal } from '../components/ui';
+import { useBackend } from '../api/BackendContext';
 
 const STEPS = [
   { n: '01', Icon: Layers, t: 'Centralised index', d: 'Missing and unidentified person records from every state bureau in one uncertainty-aware schema — exact values, ranges and unknowns all first-class.' },
-  { n: '02', Icon: Filter, t: 'Hard search first', d: 'Cheap deterministic filters cut 12,482 records to a few hundred before any model runs, so expensive comparison happens only where it can matter.' },
+  { n: '02', Icon: Filter, t: 'Hard search first', d: 'Cheap deterministic filters narrow the corpus before any model runs, so expensive comparison happens only where it can matter.' },
   { n: '03', Icon: ScanFace, t: 'Multi-source evidence', d: 'Semantic comparison of free-text identification marks, facial embeddings, demographic intervals and time-aware age reasoning — each scored separately.' },
   { n: '04', Icon: Scale, t: 'Quality-weighted fusion', d: 'Image quality down-weights facial evidence it cannot support. Missing fields stay neutral instead of eliminating a candidate.' },
   { n: '05', Icon: UserCheck, t: 'The officer decides', d: 'The system ranks and explains. When candidates are close it asks a targeted question. It never asserts an identification.' },
@@ -14,6 +15,13 @@ const STEPS = [
 
 export default function Landing({ go }) {
   const hiwRef = useRef(null);
+  const { health, online } = useBackend();
+  const stats = [
+    [online ? health?.counts?.cases?.toLocaleString('en-IN') ?? '0' : '—', 'Records indexed'],
+    [online ? health?.counts?.missing?.toLocaleString('en-IN') ?? '0' : '—', 'Missing cases'],
+    [online ? health?.counts?.unidentified?.toLocaleString('en-IN') ?? '0' : '—', 'Unidentified cases'],
+    ['0', 'Automated identifications'],
+  ];
 
   return (
     <div style={{ position: 'relative', zIndex: 1 }}>
@@ -28,7 +36,9 @@ export default function Landing({ go }) {
       <section className="landing">
         <div className="stack gap-24">
           <div className="anim-1 row gap-10">
-            <span className="badge badge-cyan"><i className="dot pulse-dot" />NATIONAL CASE INDEX ONLINE</span>
+            <span className={`badge ${online ? 'badge-cyan' : 'badge-amber'}`}>
+              <i className="dot pulse-dot" />{online ? 'NATIONAL CASE INDEX ONLINE' : 'BACKEND NOT CONNECTED'}
+            </span>
           </div>
 
           <div className="stack gap-16">
@@ -54,7 +64,7 @@ export default function Landing({ go }) {
           </div>
 
           <div className="hero-stats anim-5 mt-8">
-            {[['12,482', 'Records indexed'], ['28', 'State bureaus'], ['1,364', 'Cases resolved'], ['0', 'Automated identifications']].map(([n, l]) => (
+            {stats.map(([n, l]) => (
               <div className="hero-stat" key={l}>
                 <div className="n">{n}</div>
                 <div className="l">{l}</div>
@@ -63,8 +73,7 @@ export default function Landing({ go }) {
           </div>
 
           <p className="anim-6" style={{ fontSize: 11.5, color: 'var(--faint)', maxWidth: '52ch', lineHeight: 1.6 }}>
-            All case data shown in this build is fictional. The platform produces ranked
-            investigative leads for trained officers; it does not confirm identity.
+            The platform produces ranked investigative leads for trained officers; it does not confirm identity.
           </p>
         </div>
 

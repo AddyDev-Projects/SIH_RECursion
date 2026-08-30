@@ -55,7 +55,9 @@ export default function Dashboard({ go }) {
     [],
   );
 
-  const metrics = summary.live && summary.data ? metricsFrom(summary.data) : METRICS;
+  const metrics = summary.live && summary.data
+    ? metricsFrom(summary.data)
+    : METRICS.map((m) => ({ ...m, value: null, trend: null, spark: null, note: 'NO LIVE DATA' }));
   const active = cases.data.slice(0, 4);
   const topCase = active[0];
 
@@ -110,30 +112,37 @@ export default function Dashboard({ go }) {
             <div className="panel ticked panel-pad stack gap-14">
               <div className="row between">
                 <span className="section-title" style={{ fontSize: 12 }}>Needs your decision</span>
-                <Badge tone="amber" dot>2 OPEN</Badge>
+                <Badge tone={topCase?.matches ? 'amber' : 'gray'} dot={Boolean(topCase?.matches)}>
+                  {topCase?.matches ? `${topCase.matches} REVIEW` : 'NONE'}
+                </Badge>
               </div>
 
-              <div className="stack gap-10" style={{
-                padding: 13, borderRadius: 11, border: '1px solid rgba(255,177,86,.24)',
-                background: 'linear-gradient(160deg, rgba(255,177,86,.09), rgba(255,177,86,.02))',
-              }}>
-                <div className="row gap-8">
-                  <CircleHelp size={14} strokeWidth={2} color="#ffb156" />
-                  <span className="mono" style={{ fontSize: 9.5, letterSpacing: '.14em', color: '#ffc98a' }}>
-                    ADAPTIVE INVESTIGATION
-                  </span>
+              {topCase ? (
+                <div className="stack gap-10" style={{
+                  padding: 13, borderRadius: 11, border: '1px solid rgba(255,177,86,.24)',
+                  background: 'linear-gradient(160deg, rgba(255,177,86,.09), rgba(255,177,86,.02))',
+                }}>
+                  <div className="row gap-8">
+                    <CircleHelp size={14} strokeWidth={2} color="#ffb156" />
+                    <span className="mono" style={{ fontSize: 9.5, letterSpacing: '.14em', color: '#ffc98a' }}>
+                      MATCH REVIEW
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12.5, lineHeight: 1.55 }}>
+                    {topCase.matches
+                      ? `${topCase.id} has ranked candidates awaiting officer review.`
+                      : `Run matching on ${topCase.id} to generate a shortlist.`}
+                  </div>
+                  <button className="btn btn-sm" style={{ alignSelf: 'flex-start' }}
+                          onClick={() => go(topCase.matches ? 'case' : 'match', { id: topCase.id })}>
+                    {topCase.matches ? 'Open case' : 'Run matching'} <ArrowRight size={12} strokeWidth={2.4} />
+                  </button>
                 </div>
-                <div style={{ fontSize: 12.5, lineHeight: 1.55 }}>
-                  Run matching on{' '}
-                  <span className="mono" style={{ color: 'var(--cyan)' }}>{topCase?.id ?? '—'}</span>{' '}
-                  to see whether its leading candidates are close enough to need a targeted question.
+              ) : (
+                <div style={{ fontSize: 12.5, color: 'var(--muted)', lineHeight: 1.6 }}>
+                  No cases are available for review yet.
                 </div>
-                <button className="btn btn-sm" style={{ alignSelf: 'flex-start' }}
-                        disabled={!topCase}
-                        onClick={() => topCase && go('match', { id: topCase.id })}>
-                  Run matching <ArrowRight size={12} strokeWidth={2.4} />
-                </button>
-              </div>
+              )}
 
               {topCase && (
                 <div className="row gap-14" style={{ padding: '4px 2px' }}>
@@ -164,10 +173,10 @@ export default function Dashboard({ go }) {
               <span className="section-title" style={{ fontSize: 12 }}>Index status</span>
               {[
                 ['National record index',
-                  (summary.live ? summary.data.total_records : 12482).toLocaleString('en-IN'),
+                  summary.live ? summary.data.total_records.toLocaleString('en-IN') : '—',
                   Database, '#35d6ff'],
                 ['Unidentified persons',
-                  (summary.live ? summary.data.unidentified : 3096).toLocaleString('en-IN'),
+                  summary.live ? summary.data.unidentified.toLocaleString('en-IN') : '—',
                   Database, '#8b7dff'],
                 ['Database',
                   health?.database === 'postgresql' ? 'PostgreSQL' : health?.database ?? 'sample',
@@ -185,20 +194,22 @@ export default function Dashboard({ go }) {
             </div>
           </Reveal>
 
-          <Reveal delay={160}>
-            <div className="panel panel-pad stack gap-12">
-              <span className="section-title" style={{ fontSize: 12 }}>Recent activity</span>
-              <div className="tl" style={{ paddingLeft: 22 }}>
-                {TIMELINE.slice(-4).reverse().map((t) => (
-                  <div key={t.title} className="tl-item" data-pending={!!t.pending}
-                       style={{ '--tl-c': { cyan: '#35d6ff', violet: '#8b7dff', amber: '#ffb156', green: '#35dfa0', gray: '#7d90ae' }[t.tone], paddingBottom: 14 }}>
-                    <div style={{ fontSize: 12.5, fontWeight: 500 }}>{t.title}</div>
-                    <div className="mono" style={{ fontSize: 9.5, color: 'var(--faint)', marginTop: 2 }}>{t.t}</div>
-                  </div>
-                ))}
+          {!summary.live && (
+            <Reveal delay={160}>
+              <div className="panel panel-pad stack gap-12">
+                <span className="section-title" style={{ fontSize: 12 }}>Sample activity</span>
+                <div className="tl" style={{ paddingLeft: 22 }}>
+                  {TIMELINE.slice(-4).reverse().map((t) => (
+                    <div key={t.title} className="tl-item" data-pending={!!t.pending}
+                         style={{ '--tl-c': { cyan: '#35d6ff', violet: '#8b7dff', amber: '#ffb156', green: '#35dfa0', gray: '#7d90ae' }[t.tone], paddingBottom: 14 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 500 }}>{t.title}</div>
+                      <div className="mono" style={{ fontSize: 9.5, color: 'var(--faint)', marginTop: 2 }}>{t.t}</div>
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
-          </Reveal>
+            </Reveal>
+          )}
         </aside>
       </div>
     </div>

@@ -1,4 +1,3 @@
-import { useMemo } from 'react';
 import IndiaMap, { project } from './IndiaMap';
 
 const CITIES = [
@@ -19,8 +18,6 @@ const NODES = CITIES.map((c) => ({ ...c, ...project(c.lon, c.lat) }));
 const ARCS = [[3, 5], [1, 2], [0, 6], [4, 9], [10, 1], [7, 8], [11, 8]];
 
 export default function HeroVisual() {
-  const vec = useMemo(() => Array.from({ length: 28 }, (_, i) => 18 + ((Math.sin(i * 1.7) + 1) / 2) * 78), []);
-
   const arc = (a, b) => {
     const A = NODES[a], B = NODES[b];
     const mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2;
@@ -43,9 +40,9 @@ export default function HeroVisual() {
           padding: '11px 14px', borderBottom: '1px solid var(--line)',
           background: 'rgba(6,11,20,.5)', position: 'relative', zIndex: 3,
         }}>
-          <span className="eyebrow hot">LIVE INDEX · CROSS-STATE</span>
+          <span className="eyebrow hot">CASE INDEX · CROSS-STATE</span>
           <span className="row gap-8">
-            <span className="badge badge-cyan"><i className="dot pulse-dot" />12,482 RECORDS</span>
+            <span className="badge badge-cyan"><i className="dot pulse-dot" />LOCAL PIPELINE</span>
           </span>
         </div>
 
@@ -108,51 +105,31 @@ export default function HeroVisual() {
           </g>
         </svg>
 
-        {/* overlay: embedding card */}
-        <div className="panel" style={{
-          position: 'absolute', top: 66, right: 16, width: 176, padding: 12, zIndex: 4,
-          animation: 'fadeUp .8s .95s var(--ease-out) both, floatY 8s 2s ease-in-out infinite',
-        }}>
-          <div className="eyebrow" style={{ fontSize: 9 }}>FACIAL EMBEDDING</div>
-          <div className="vecbar mt-8">
-            {vec.map((v, i) => (
-              <span key={i} style={{ height: `${v}%`, animationDelay: `${1.2 + i * 0.02}s`, opacity: 0.35 + v / 220 }} />
-            ))}
-          </div>
-          <div className="row between mt-8">
-            <span className="mono" style={{ fontSize: 9, color: 'var(--dim)' }}>512-D</span>
-            <span className="mono" style={{ fontSize: 9, color: '#7cecc0' }}>GENERATED</span>
-          </div>
-        </div>
-
-        {/* overlay: ranking card */}
+        {/* overlay: privacy card */}
         <div className="panel" style={{
           position: 'absolute', left: 16, bottom: 16, width: 208, padding: 13, zIndex: 4,
           animation: 'fadeUp .8s 1.25s var(--ease-out) both',
         }}>
-          <div className="row between">
-            <span className="eyebrow" style={{ fontSize: 9 }}>TOP CANDIDATE</span>
-            <span className="mono" style={{ fontSize: 9, color: 'var(--dim)' }}>#01</span>
-          </div>
-          <div className="row gap-10 mt-8" style={{ alignItems: 'baseline' }}>
-            <span className="num" style={{ fontSize: 27, fontWeight: 600, color: '#35dfa0' }}>92<span style={{ fontSize: 14, opacity: .7 }}>%</span></span>
-            <span className="mono" style={{ fontSize: 9, letterSpacing: '.14em', color: 'var(--dim)' }}>CONFIDENCE</span>
-          </div>
+          <div className="eyebrow" style={{ fontSize: 9 }}>FACE PROCESSING</div>
           <div className="stack gap-6 mt-8">
-            {[['Face', 94, '#35d6ff'], ['Marks', 89, '#8b7dff'], ['Demographic', 91, '#35dfa0']].map(([l, v, c], i) => (
+            {['Detection', 'Quality', 'Embedding'].map((l, i) => {
+              const color = ['#35d6ff', '#8b7dff', '#35dfa0'][i];
+              const width = [92, 78, 86][i];
+              return (
               <div key={l}>
-                <div className="kv"><span className="k" style={{ fontSize: 10 }}>{l}</span><span className="v" style={{ fontSize: 10.5 }}>{v}%</span></div>
+                <div className="kv"><span className="k" style={{ fontSize: 10 }}>{l}</span><span className="v" style={{ fontSize: 10.5 }}>Local</span></div>
                 <div className="meter" style={{ marginTop: 3 }}>
-                  <i style={{ width: `${v}%`, background: c, animation: `growW 1s ${1.5 + i * 0.15}s var(--ease-out) both` }} />
+                  <i style={{ width: `${width}%`, background: color, animation: `growW 1s ${1.5 + i * 0.15}s var(--ease-out) both` }} />
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
           <div className="mono" style={{
             fontSize: 8.5, letterSpacing: '.1em', color: '#ffc98a', marginTop: 10,
             paddingTop: 8, borderTop: '1px solid var(--line)',
           }}>
-            ⚠ OFFICER VERIFICATION REQUIRED
+            OFFICER VERIFICATION REQUIRED
           </div>
         </div>
       </div>

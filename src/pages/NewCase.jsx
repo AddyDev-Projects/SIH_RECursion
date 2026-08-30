@@ -1,12 +1,11 @@
-import { useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import {
   UserSearch, ScanFace, ArrowLeft, ArrowRight, Sparkles, Plus, Trash2, Check,
   ImageUp, Loader2, CircleCheckBig, ShieldQuestion, Fingerprint, MapPin, ShieldAlert,
 } from 'lucide-react';
 import { useBackend } from '../api/BackendContext';
-import { createCase, extractMark, uploadImage } from '../api/client';
+import { analyzeImage, createCase, extractMark, getCase, updateCase, uploadImage } from '../api/client';
 import UncertainField, { UncertainValue, NO_RANGE } from '../components/UncertainField';
-import Portrait from '../components/Portrait';
 import { Badge, HumanLoopNotice, Field, Reveal } from '../components/ui';
 
 const STEPS = [
@@ -40,6 +39,8 @@ function toApiPayload(f) {
   return {
     case_number: f.caseNumber || null,
     case_type: f.caseType,
+    status: f.status || null,
+    priority: f.priority || 'ACTIVE',
     name: text(f.name),
     age: toUncertain(f.age),
     height: toUncertain(f.height),
@@ -69,31 +70,76 @@ function toApiPayload(f) {
   };
 }
 
+function fromApiRecord(record) {
+  const fromU = (v, fallback = 'unknown') => ({
+    mode: v?.mode ?? fallback,
+    exact: v?.exact == null ? '' : String(v.exact),
+    min: v?.min == null ? '' : String(v.min),
+    max: v?.max == null ? '' : String(v.max),
+  });
+  const textU = (v) => ({ mode: v ? 'exact' : 'unknown', exact: v || '', min: '', max: '' });
+  return {
+    ...INITIAL,
+    caseType: record.case_type,
+    caseNumber: record.case_number || '',
+    status: record.status || 'ACTIVE',
+    priority: record.priority || 'ACTIVE',
+    name: textU(record.name),
+    age: fromU(record.age),
+    sex: textU(record.sex),
+    height: fromU(record.height),
+    build: textU(record.build),
+    appearance: record.appearance || '',
+    bloodType: textU(record.blood_type),
+    dateLastSeen: (record.last_seen_at || '').slice(0, 10),
+    timeLastSeen: (record.last_seen_at || '').slice(11, 16),
+    location: textU(record.location_text),
+    lat: record.lat == null ? '' : String(record.lat),
+    lon: record.lon == null ? '' : String(record.lon),
+    circumstances: record.circumstances || '',
+    clothing: record.clothing || '',
+    marks: (record.marks || []).map((m) => ({
+      id: m.id,
+      kind: m.kind || 'Other feature',
+      location: m.body_location || '',
+      side: m.side || '',
+      size: m.size_text || '',
+      shape: m.shape || '',
+      text: m.description || '',
+    })),
+    images: [],
+  };
+}
+
 const INITIAL = {
   caseType: null,
   // Left blank so the server assigns the next free number. Hard-coding one made
   // every second submission collide with the first.
   caseNumber: '',
+  status: 'ACTIVE',
+  priority: 'ACTIVE',
   name: U('exact'),
-  age: { mode: 'range', exact: '', min: '23', max: '27' },
+  age: U('unknown'),
   sex: U('exact'),
-  height: { mode: 'range', exact: '', min: '158', max: '164' },
+  height: U('unknown'),
   build: U('exact'),
   appearance: '',
   bloodType: U('unknown'),
-  dateLastSeen: '2026-08-24',
-  timeLastSeen: '19:40',
+  dateLastSeen: '',
+  timeLastSeen: '',
   location: U('exact'),
   address: '',
-  lat: '12.9716',
-  lon: '77.5946',
+  lat: '',
+  lon: '',
   circumstances: '',
   clothing: '',
   marks: [],
   images: [],
 };
 
-export default function NewCase({ go }) {
+export default function NewCase({ go, params }) {
+  const editId = params?.id || null;
+  const editing = Boolean(editId);
   const [step, setStep] = useState(0);
   const [f, setF] = useState(INITIAL);
   const [submitted, setSubmitted] = useState(null);
@@ -101,6 +147,17 @@ export default function NewCase({ go }) {
   const [error, setError] = useState(null);
   const { online } = useBackend();
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
+
+  useEffect(() => {
+    if (!editId) return;
+    let cancelled = false;
+    getCase(editId).then((record) => {
+      if (!cancelled) setF(fromApiRecord(record));
+    }).catch((err) => {
+      if (!cancelled) setError(err.message || 'Could not load case for editing.');
+    });
+    return () => { cancelled = true; };
+  }, [editId]);
 
   const canNext = step !== 0 || !!f.caseType;
 
@@ -111,8 +168,13 @@ export default function NewCase({ go }) {
       // Always attempt the API, even if the last health probe said offline —
       // the probe may simply be stale because the backend started after this
       // page loaded. Only fall back once a real request has actually failed.
-      const record = await createCase(toApiPayload(f));
-      setSubmitted({ ...record, persisted: true });
+      const record = editing
+        ? await updateCase(editId, toApiPayload(f))
+        : await createCase(toApiPayload(f));
+      for (const image of f.images.filter((i) => i.file && !i.uploaded)) {
+        await uploadImage(record.id, image.file, image.slot);
+      }
+      setSubmitted({ ...record, persisted: true, edited: editing });
     } catch (err) {
       if (err.status === 409) {
         setError(
@@ -137,7 +199,7 @@ export default function NewCase({ go }) {
       <div className="row between wrap gap-16">
         <div>
           <span className="eyebrow hot">CASE INTAKE</span>
-          <h1 className="page-title mt-8">Create Investigation Case</h1>
+          <h1 className="page-title mt-8">{editing ? 'Edit Investigation Case' : 'Create Investigation Case'}</h1>
           <p className="page-sub">
             Every field supports an exact value, an approximate range, or an explicit unknown —
             the matching engine is built to reason with incomplete reports.
@@ -188,7 +250,7 @@ export default function NewCase({ go }) {
             <button className="btn btn-primary" onClick={submit} disabled={saving}>
               {saving
                 ? <><Loader2 size={14} className="spin" /> Saving…</>
-                : <>Submit &amp; run matching <ArrowRight size={14} strokeWidth={2.2} /></>}
+                : <>{editing ? 'Save case' : 'Submit case'} <ArrowRight size={14} strokeWidth={2.2} /></>}
             </button>
           )}
         </div>
@@ -627,25 +689,62 @@ const SLOTS = [
   { id: 'side', label: 'Side profile', hint: 'Improves embedding robustness under pose variation.' },
   { id: 'other', label: 'Other useful images', hint: 'Identification marks, documents, recovered belongings.' },
 ];
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/bmp'];
+const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 
 function StepImages({ f, set }) {
   const [busy, setBusy] = useState(null);
+  const [error, setError] = useState('');
+  const inputs = useRef({});
 
-  const upload = (slot) => {
-    if (f.images.find((i) => i.slot === slot)) return;
+  useEffect(() => () => {
+    for (const img of f.images) {
+      if (img.preview) URL.revokeObjectURL(img.preview);
+    }
+  }, [f.images]);
+
+  const choose = async (slot, file) => {
+    if (!file) return;
+    setError('');
+    if (!IMAGE_TYPES.includes(file.type)) {
+      setError('Choose a JPG, JPEG, PNG, WEBP, or BMP image.');
+      return;
+    }
+    if (file.size > MAX_IMAGE_BYTES) {
+      setError('Choose an image under 12 MB.');
+      return;
+    }
     setBusy(slot);
-    setTimeout(() => {
-      const seed = 1000 + SLOTS.findIndex((s) => s.id === slot) * 37;
-      const q = [0.91, 0.86, 0.78, 0.83][SLOTS.findIndex((s) => s.id === slot)];
-      set('images', [...f.images, {
-        slot, seed, quality: q,
-        resolution: q > 0.85 ? 'High' : 'Adequate',
-        blur: q > 0.85 ? 'Low' : 'Moderate',
-        lighting: q > 0.8 ? 'Good' : 'Uneven',
-        visibility: Math.round(q * 100 + 2),
-      }]);
+    const preview = URL.createObjectURL(file);
+    try {
+      const analysis = await analyzeImage(file);
+      const previous = f.images.find((i) => i.slot === slot);
+      if (previous?.preview) URL.revokeObjectURL(previous.preview);
+      set('images', [
+        ...f.images.filter((i) => i.slot !== slot),
+        { slot, file, preview, analysis, uploaded: false },
+      ]);
+    } catch (err) {
+      URL.revokeObjectURL(preview);
+      setError(readableImageError(err));
+    } finally {
       setBusy(null);
-    }, 1800);
+    }
+  };
+
+  const remove = (slot) => {
+    const current = f.images.find((i) => i.slot === slot);
+    if (current?.preview) URL.revokeObjectURL(current.preview);
+    set('images', f.images.filter((i) => i.slot !== slot));
+  };
+
+  const updateSlot = (event, slot) => choose(slot, event.target.files?.[0]);
+
+  const imageScore = (img) => Math.round((img.analysis?.quality?.quality_score ?? 0) * 100);
+
+  const onDrop = (event, slot) => {
+    event.preventDefault();
+    choose(slot, event.dataTransfer.files?.[0]);
   };
 
   return (
@@ -664,16 +763,33 @@ function StepImages({ f, set }) {
               <div key={s.id}>
                 {img ? (
                   <div className="panel flat" style={{ padding: 12, borderColor: 'rgba(53,223,160,.28)' }}>
-                    <div className="row gap-12">
-                      <Portrait seed={img.seed} size={62} landmarks={s.id === 'face'} quality={img.quality} radius={9} />
+                    <div className="row gap-12" style={{ alignItems: 'flex-start' }}>
+                      <div className="evidence-preview" style={{
+                        width: 78, height: 62, aspectRatio: 'auto', borderRadius: 9,
+                        border: '1px solid var(--line)', flexShrink: 0,
+                      }}>
+                        <img src={img.preview} alt={`${s.label} preview`} />
+                      </div>
                       <div className="grow stack gap-5">
                         <div style={{ fontSize: 12.5, fontWeight: 600 }}>{s.label}</div>
-                        <Badge tone="green"><Check size={9} strokeWidth={3} />ANALYSED</Badge>
+                        <Badge tone={img.analysis?.quality?.usable ? 'green' : 'amber'}>
+                          <Check size={9} strokeWidth={3} />ANALYSED
+                        </Badge>
+                        <button className="btn btn-sm btn-ghost" style={{ alignSelf: 'flex-start', marginTop: 2 }}
+                                onClick={() => remove(s.id)}>
+                          <Trash2 size={12} strokeWidth={2.1} /> Remove
+                        </button>
                       </div>
                     </div>
                   </div>
                 ) : (
-                  <button className="drop scanbox" onClick={() => upload(s.id)} disabled={working}>
+                  <button
+                    className="drop scanbox"
+                    onClick={() => inputs.current[s.id]?.click()}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => onDrop(e, s.id)}
+                    disabled={working || !online}
+                  >
                     {working && <i className="scanline" />}
                     <div className="stack gap-8" style={{ alignItems: 'center' }}>
                       {working
@@ -681,16 +797,25 @@ function StepImages({ f, set }) {
                         : <ImageUp size={22} strokeWidth={1.6} color="var(--dim)" />}
                       <div style={{ fontSize: 12.5, fontWeight: 500 }}>{working ? 'Analysing image…' : s.label}</div>
                       <div style={{ fontSize: 11, color: 'var(--dim)', lineHeight: 1.5 }}>
-                        {working ? 'Resolution · blur · lighting · face visibility' : 'Drag & drop, or click to attach'}
+                        {working ? 'Running local quality checks' : 'Drop image, or click to choose'}
                       </div>
                     </div>
                   </button>
                 )}
+                <input
+                  ref={(node) => { inputs.current[s.id] = node; }}
+                  type="file"
+                  accept={IMAGE_TYPES.join(',')}
+                  hidden
+                  onChange={(e) => updateSlot(e, s.id)}
+                />
                 <div style={{ fontSize: 10.5, color: 'var(--faint)', marginTop: 7, lineHeight: 1.5 }}>{s.hint}</div>
               </div>
             );
           })}
         </div>
+        {!online && <Notice tone="amber" text="Start the backend before analyzing biometric images." />}
+        {error && <Notice tone="red" text={error} />}
       </div>
 
       {!!f.images.length && (
@@ -700,25 +825,39 @@ function StepImages({ f, set }) {
             <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(260px,1fr))', gap: 13 }}>
               {f.images.map((img) => {
                 const s = SLOTS.find((x) => x.id === img.slot);
+                const q = img.analysis?.quality;
+                const face = img.analysis?.face;
+                const score = imageScore(img);
                 return (
                   <div key={img.slot} className="panel flat" style={{ padding: 14 }}>
                     <div className="row between">
                       <span className="eyebrow">{s.label}</span>
-                      <span className="badge" style={{
-                        color: img.quality >= 0.85 ? '#7cecc0' : '#ffc98a',
-                        background: img.quality >= 0.85 ? 'var(--green-dim)' : 'var(--amber-dim)',
-                        borderColor: img.quality >= 0.85 ? 'rgba(53,223,160,.28)' : 'rgba(255,177,86,.28)',
-                      }}>Q {img.quality.toFixed(2)}</span>
+                      <Badge tone={q?.usable ? 'green' : 'amber'}>Q {score}%</Badge>
                     </div>
                     <div className="stack gap-7 mt-12">
-                      {[['Resolution', img.resolution], ['Blur', img.blur], ['Lighting', img.lighting],
-                        ['Face visibility', `${img.visibility}%`], ['Quality score', img.quality.toFixed(2)]].map(([k, v]) => (
+                      {[
+                        ['Status', q?.usable ? 'Suitable' : 'Review needed'],
+                        ['Face', faceLabel(face?.count)],
+                        ['Resolution', q?.detail?.resolution_label ?? 'Measured'],
+                        ['Blur', q?.detail?.blur_label ?? componentPct(q?.components?.sharpness)],
+                        ['Exposure', q?.detail?.lighting_label ?? componentPct(q?.components?.exposure)],
+                        ['Embedding', img.analysis?.embedding?.generated ? 'Generated' : 'Not generated'],
+                      ].map(([k, v]) => (
                         <div className="kv" key={k}><span className="k">{k}</span><span className="v">{v}</span></div>
                       ))}
                     </div>
                     <div className="meter mt-12">
-                      <i style={{ width: `${img.quality * 100}%`, background: img.quality >= 0.85 ? '#35dfa0' : '#ffb156' }} />
+                      <i style={{ width: `${score}%`, background: qualityColor(score) }} />
                     </div>
+                    {!!q?.flags?.length && (
+                      <div className="stack gap-5 mt-12">
+                        {q.flags.map((flag) => (
+                          <span key={flag} className="row gap-7" style={{ fontSize: 11, color: 'var(--muted)' }}>
+                            <ShieldAlert size={11} color="var(--amber)" /> {flagLabel(flag)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -731,22 +870,24 @@ function StepImages({ f, set }) {
               }}>
                 <div className="row between wrap gap-12">
                   <div className="row gap-12">
-                    <Portrait seed={1000} size={64} landmarks radius={10} />
+                    <ScanFace size={28} color="var(--cyan)" strokeWidth={1.7} />
                     <div>
-                      <div className="eyebrow hot">FACIAL EMBEDDING GENERATED</div>
+                      <div className="eyebrow hot">
+                        {f.images.find((i) => i.slot === 'face')?.analysis?.embedding?.generated
+                          ? 'FACIAL EMBEDDING GENERATED'
+                          : 'FACIAL EMBEDDING NOT GENERATED'}
+                      </div>
                       <div style={{ fontSize: 12.5, color: 'var(--muted)', marginTop: 5, maxWidth: '46ch', lineHeight: 1.55 }}>
-                        Represented abstractly. The underlying vector is stored encrypted and is never exposed
-                        in the investigator interface.
+                        The backend reports only generation status and model name. Raw face vectors are never returned to the browser.
                       </div>
                     </div>
                   </div>
                   <div className="stack gap-8" style={{ minWidth: 180 }}>
-                    <span className="embed-chip" style={{ alignSelf: 'flex-start' }}>512-D · FACE EMBEDDING</span>
-                    <span className="vecbar">
-                      {Array.from({ length: 30 }, (_, i) => (
-                        <span key={i} style={{ height: `${20 + ((Math.sin(i * 1.3) + Math.cos(i * 0.7) + 2) / 4) * 78}%`, animationDelay: `${i * 18}ms` }} />
-                      ))}
+                    <span className="embed-chip" style={{ alignSelf: 'flex-start' }}>
+                      {f.images.find((i) => i.slot === 'face')?.analysis?.vision?.backend || 'VISION BACKEND'}
                     </span>
+                    <div className="kv"><span className="k">Processing</span><span className="v">Local</span></div>
+                    <div className="kv"><span className="k">Fallback active</span><span className="v">{f.images.find((i) => i.slot === 'face')?.analysis?.vision?.real_arcface ? 'No' : 'Yes'}</span></div>
                   </div>
                 </div>
               </div>
@@ -844,7 +985,7 @@ function Submitted({ record, go }) {
         {record.persisted ? (
           <p className="page-sub" style={{ margin: '8px auto 0' }}>
             <span className="mono" style={{ color: 'var(--cyan)' }}>{number}</span>{' '}
-            has been written to the index and is ready for cross-state matching.
+            {record.edited ? 'has been updated.' : 'has been written to the index and is ready for cross-state matching.'}
           </p>
         ) : (
           <div className="stack gap-12" style={{ marginTop: 12, maxWidth: 520 }}>
@@ -877,6 +1018,55 @@ function Submitted({ record, go }) {
       </div>
     </div>
   );
+}
+
+function Notice({ tone, text }) {
+  return (
+    <div className={`evidence-notice evidence-notice-${tone}`}>
+      <ShieldAlert size={13} />
+      <span>{text}</span>
+    </div>
+  );
+}
+
+function faceLabel(count) {
+  if (count == null) return 'Not analyzed';
+  if (count === 0) return 'No face detected';
+  if (count === 1) return 'Exactly one face';
+  return `${count} faces detected`;
+}
+
+function componentPct(v) {
+  return v == null ? 'Measured' : `${Math.round(v * 100)}%`;
+}
+
+function qualityColor(score) {
+  if (score >= 70) return 'var(--green)';
+  if (score >= 45) return 'var(--amber)';
+  return 'var(--red)';
+}
+
+function flagLabel(flag) {
+  return ({
+    unreadable: 'Image could not be decoded',
+    image_too_small: 'Image resolution is too low',
+    no_face_detected: 'No face detected',
+    multiple_faces: 'Multiple faces detected',
+    face_too_small: 'Face is too small',
+    blurred: 'Image is too blurry',
+    underexposed: 'Image is too dark',
+    overexposed: 'Image is too bright',
+    extreme_yaw: 'Face is turned too far sideways',
+    extreme_pitch: 'Face is tilted too far up or down',
+  })[flag] ?? flag.replaceAll('_', ' ');
+}
+
+function readableImageError(err) {
+  if (err?.status === 401) return 'Sign in to analyze biometric images.';
+  if (err?.status === 413) return 'The image is too large. Choose an image under 12 MB.';
+  if (err?.status === 415) return 'Unsupported image type. Use JPG, JPEG, PNG, WEBP, or BMP.';
+  if (err?.status === 400) return typeof err.detail === 'string' ? err.detail : 'The image could not be decoded.';
+  return 'The image could not be analyzed. Check the backend connection and try again.';
 }
 
 function NoteBar({ text }) {

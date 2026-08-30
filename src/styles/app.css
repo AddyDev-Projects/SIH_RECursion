@@ -359,6 +359,45 @@
 @media (max-width: 1080px) { .mi-split { grid-template-columns: 1fr; } }
 
 /* ============================================================
+   Evidence image tester
+   ============================================================ */
+.evidence-card { overflow: hidden; }
+.evidence-drop {
+  position: relative; display: grid; place-items: center; min-height: 210px;
+  border: 1.5px dashed rgba(126,165,224,.26); border-radius: var(--r);
+  background: rgba(4,8,16,.46); overflow: hidden;
+  transition: border-color .24s, background .24s, transform .18s;
+}
+.evidence-drop[data-dragging='true'] {
+  border-color: var(--cyan); background: rgba(53,214,255,.08); transform: translateY(-1px);
+}
+.evidence-preview {
+  position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 290px;
+  display: grid; place-items: center; overflow: hidden; background: #040812;
+}
+.evidence-preview img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.face-box {
+  position: absolute; border: 1px solid var(--green); border-radius: 4px;
+  box-shadow: 0 0 0 1px rgba(4,8,16,.8), 0 0 16px rgba(53,223,160,.45);
+  pointer-events: none;
+}
+.quality-box {
+  padding: 13px; border: 1px solid var(--line); border-radius: var(--r);
+  background: rgba(4,8,16,.34);
+}
+.quality-meter { height: 7px; }
+.evidence-notice {
+  display: flex; align-items: flex-start; gap: 8px; padding: 9px 10px;
+  border-radius: 9px; font-size: 11.5px; line-height: 1.45;
+}
+.evidence-notice-amber {
+  color: #ffd6a0; background: var(--amber-dim); border: 1px solid rgba(255,177,86,.22);
+}
+.evidence-notice-red {
+  color: #ffb3bb; background: var(--red-dim); border: 1px solid rgba(255,95,112,.24);
+}
+
+/* ============================================================
    Candidate cards
    ============================================================ */
 .cand {
